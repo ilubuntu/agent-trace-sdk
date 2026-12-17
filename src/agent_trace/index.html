@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Trace · 实时轨迹</title>
+<style>
+:root{font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#172f39;background:#f4f6f7;--line:#dce4e7;--dim:#60737d;--sea:#006d62}
+*{box-sizing:border-box}body,h1,h2,p{margin:0}button,select,input{font:inherit;color:inherit}
+button,select{cursor:pointer}button{border:0;background:none;text-align:left}
+:focus-visible{outline:2px solid #0b857a;outline-offset:-2px}
+header,nav,.flex,.numbers{display:flex;align-items:center;gap:12px}
+header{height:44px;background:#102e36;color:white;padding:0 max(18px,(100% - 1680px)/2)}
+.logo{font-size:16px;letter-spacing:-.4px;font-weight:650}.logo svg{width:21px;vertical-align:middle;margin-right:8px}
+header small{margin-left:auto;color:#bdd1d4;border-right:1px solid #456168;padding-right:14px}
+#net{font-size:12px;color:#a5f2d9}#net:before{content:'●';margin-right:7px}
+#net.off{color:#ffcc86}
+main{width:min(1680px,100% - 32px);height:max(470px,100dvh - 68px);margin:12px auto;display:grid;grid-template-columns:clamp(210px,18vw,258px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:12px}
+aside,article{background:white;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+aside,#detail{display:flex;flex-direction:column;height:100%}
+section{min-width:0;container-type:inline-size}h1{font-size:18px}h2{font-size:14px}
+nav{padding:10px 14px;justify-content:space-between;border-bottom:1px solid var(--line)}
+select,input{min-width:0;height:30px;color:#314d58;background:white;padding:0 8px;border:1px solid #d2dfe3;border-radius:6px;font-size:13px}
+select:hover,input:hover{border-color:#8fabb0}
+#list{overflow:auto}#list button{padding:11px 14px;width:100%;border-bottom:1px solid #edf1f2}
+#list button:hover,.row:hover{background:#f6faf9}
+#list .chosen{background:#eaf7f3;box-shadow:inset 3px 0 var(--sea)}
+.flex{justify-content:space-between}small,code,.muted,time{color:var(--dim);font-size:12px}
+code,time{font-family:ui-monospace,monospace}#list code{display:block;margin-top:4px}
+.tag{display:inline-block;padding:3px 8px;font-size:12px;background:#edf1f5;border-radius:5px;white-space:nowrap}
+.running,.succeeded{background:#d9f6ec;color:#006655}.running{background:#deedff;color:#24589d}
+.failed,.rejected{background:#ffe6e0;color:#a73521}.waiting,.requested{background:#fff1d9;color:#895408}
+.top{display:flex;align-items:center;gap:14px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.identity .flex{justify-content:flex-start;gap:10px}
+#trace{display:block;margin-top:4px;user-select:all}
+.numbers{margin-left:auto;gap:0;align-items:flex-start}
+.numbers div{padding:0 clamp(12px,2cqw,32px);border-left:1px solid var(--line)}
+.numbers b{font:600 17px ui-monospace,monospace;display:block;margin-top:3px}
+.numbers div:last-child{padding-right:0}.numbers .warn{color:#b13d2c}
+.numbers small:last-child{display:block;font-size:11px;margin-top:2px}
+#gaps:not(:empty){color:#935112;font-size:12px;padding:5px 16px;background:#fff7ea}
+.heading{display:flex;align-items:center;gap:10px;padding:10px 16px 0}
+#recent{margin-left:auto}
+#total{font:500 12px ui-monospace,monospace;color:#334e5a}
+#overview{padding:8px 16px 10px}
+#overview .flex{gap:10px}
+.legend{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin-top:6px}
+.legend small{display:flex;align-items:center;gap:6px}
+.legend [class]::before{content:"";border-radius:50%;width:8px;height:8px;background:var(--ink)}
+.thinking{--ink:#8760c9}.tool{--ink:#148577}.error{--ink:#d8503d}.other{--ink:#dce5ea}
+#thoughtInfo{margin-left:auto}
+.track{flex:1;position:relative;background:#e7edf1;border-radius:4px;height:14px;isolation:isolate}
+.bar.dimmed{opacity:.16;pointer-events:none;z-index:-1}
+.bar{position:absolute;top:0;height:100%;border-radius:3px;background:var(--ink);padding:0;box-shadow:inset 0 0 0 .5px #fff8}
+.bar.error{z-index:1}.bar.active{background:repeating-linear-gradient(-45deg,var(--ink) 0 5px,transparent 5px 8px),#dce6eb}
+.bar.point{height:10px;top:3px;border-radius:50%}
+.bar:hover,.bar:focus-visible,.bar.picked{outline:2px solid #173f49;outline-offset:1px}
+.bar:focus-visible{z-index:2}
+#rows .thinking b{color:#7047ae}#rows .model b{color:#305fa7}
+.filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;border-block:1px solid var(--line)}
+.search{display:flex;align-items:center;position:relative;min-width:140px;flex:1;max-width:360px}
+.search svg{position:absolute;left:9px;color:var(--dim);pointer-events:none}
+#query{width:100%;padding-left:30px}
+#query::placeholder{color:#70848d}
+#matches{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.action{font-size:12px;color:var(--sea);padding:5px;border-radius:4px}
+.action:hover,#sort:hover{background:#eaf7f3;color:var(--sea)}
+#sort{justify-self:end;padding:4px 6px;margin-right:20px;border-radius:4px}
+#sort[aria-pressed=true]{color:var(--sea);font-weight:600}
+#timeline .row{scroll-margin-top:32px}
+#timeline{container-type:inline-size;flex:1;overflow:auto;min-height:110px}
+.line{display:grid;grid-template-columns:minmax(150px,1fr) 105px 32px 105px minmax(104px,.38fr) minmax(145px,.54fr) 12px;align-items:center;width:100%;padding:0 16px;white-space:nowrap}
+.fields{position:sticky;top:0;z-index:1;background:#f6f9fa;color:var(--dim);font-size:12px;height:32px;border-bottom:1px solid var(--line)}
+.row{height:39px;border-bottom:1px solid #edf1f2;font-size:13px}
+.row[aria-expanded=true]{background:#edf8f6}
+.row::after{content:"";width:6px;height:6px;border:solid #82969e;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.row[aria-expanded=true]::after{transform:rotate(135deg)}
+.step,.outcome{display:flex;align-items:center;gap:9px}
+.step{min-width:0;padding-left:calc(var(--depth) * 12px);padding-right:8px}
+.step b{font-weight:550;overflow:hidden;text-overflow:ellipsis}
+.step.child::before{content:"";width:10px;height:10px;border:solid #afc1c8;border-width:0 0 1.5px 1.5px;border-bottom-left-radius:4px;margin-top:-6px;flex:none}
+.step small{color:var(--sea);font-weight:500}
+.step.has-command b,.step.has-command small{flex:none}
+.command{overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
+.command code{color:var(--sea);font-weight:500}
+.row time,.row .duration,.outcome code{font:13px ui-monospace,monospace;color:#334e5a}
+.ms{color:var(--dim)}.arrow{color:#90a6af}
+.duration{text-align:right;padding-right:32px}
+.row .duration{font-weight:500}
+.outcome code{font-size:12px;color:var(--dim)}
+.outcome .failed+code:not(.shell){color:#a73521}
+.outcome .shell{color:var(--dim);font-size:11px}
+.outcome .tag{overflow:hidden;text-overflow:ellipsis}
+.calls{padding:8px 20px;background:#f6faf9;border-bottom:1px solid var(--line)}
+.calls div{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:6px 0;font-size:13px}
+.calls div+div{border-top:1px solid #e5eded}
+.calls code{overflow-wrap:anywhere}
+@container(max-width:920px){.step.has-curl b{display:none}}
+@container(max-width:760px){
+  .top{flex-direction:column;align-items:stretch;padding:9px 12px;gap:8px}
+  .identity{display:flex;align-items:center;justify-content:space-between}
+  #trace{margin:0}.numbers{margin:0}
+  .numbers div{padding:0 10px;flex:1}.numbers div:first-child{padding:0;border:0}
+  .numbers b{font-size:15px}
+  .filters,.heading,#overview{padding-inline:12px}
+  .filters{gap:6px}
+}
+@container(max-width:710px){
+  .line{grid-template-columns:minmax(110px,1fr) 89px 20px 89px 85px 119px 9px;padding:0 11px}
+  .row time,.row .duration,.outcome code{font-size:12px}
+  .duration{padding-right:16px}#sort{margin-right:6px}.step{padding-left:calc(min(var(--depth),2) * 5px)}
+  .step,.outcome{gap:5px}
+  .has-command b{display:none}
+  .outcome .shell{display:none}
+}
+@container(max-width:550px){
+  .identity h1{font-size:15px}.identity .flex{gap:6px}
+  #trace{font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;direction:rtl}
+  .numbers div{padding:0 5px}.numbers small{font-size:11px}
+  .numbers div:nth-last-child(-n+2){flex:1.42}
+  .numbers b{font-size:13px;overflow-wrap:anywhere}
+  .numbers small:last-child{font-size:10px}
+  .heading{gap:6px}.heading h2{font-size:13px}#recent{font-size:10px}
+  #overview .flex{gap:6px}#overview time{font-size:11px}
+  .legend{column-gap:10px}.legend small{font-size:11px;gap:4px}
+  .filters{gap:5px}.search{flex-basis:100%;max-width:none}
+  .filters select{font-size:12px;padding-inline:4px;width:88px}
+  .line{grid-template-columns:minmax(62px,1fr) 55px 12px 55px 58px 79px;min-width:331px;padding:0 5px;font-size:11px}
+  .row{height:39px}.row time,.row .duration{font-size:11px}
+  .row::after,.ms,.step.child::before{display:none}
+  .duration{padding-right:8px}#sort{margin:0}.step{padding:0;gap:2px}
+  .step b{font-size:12px}.step small,.outcome code{font-size:10px}
+  .step b:not(:only-child){font-size:11px}.step small{flex:none;font-size:9px}
+  .command code{font-size:11px}.command .purpose{display:none}
+  .outcome .tag{font-size:11px;padding:3px 4px}
+}
+@container(max-width:330px){
+  .line{grid-template-columns:minmax(60px,1fr) 55px 55px 55px 65px;min-width:0}
+  .line>:nth-child(3),.outcome code,#recent{display:none}
+  .duration{padding-right:4px}
+}
+.empty{padding:50px 22px;text-align:center;color:var(--dim);line-height:2}
+pre{background:#f4f7f8;padding:16px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+#tasks{display:none}
+[hidden]{display:none!important}
+@media(max-width:880px){
+  header{padding:0 12px}header small{display:none}
+  #tasks{display:block;color:white;border:1px solid #57737a;border-radius:6px;font-size:12px;padding:5px 9px;margin-left:auto}
+  main{grid-template-columns:1fr;width:calc(100% - 16px);margin:8px auto;height:max(510px,100dvh - 60px)}
+  aside{display:none;position:absolute;right:8px;top:48px;width:min(310px,95vw);height:auto;max-height:70dvh;z-index:4;box-shadow:0 8px 28px #102e3626}
+  body:has(#tasks[aria-expanded=true]) aside{display:flex}
+}
+</style>
+<header><span class="logo"><svg width="25" height="25" viewBox="0 0 26 26"><path fill="none" stroke="#58e4ba" stroke-width="2.8" d="M1 14h5l4-10 6 18 4-11 2 3h4"/></svg>Agent Trace</span>
+<small>本机采集 · 仅显示元数据</small>
+<button id="tasks" aria-controls="sidebar" aria-expanded="false">切换任务 ▾</button>
+<span class="off" id="net">正在连接</span></header>
+<main id="app">
+<aside id="sidebar"><nav><h2>任务</h2><select id="filter" aria-label="筛选引擎"><option value="">全部引擎</option><option>codex</option><option>claude-code</option><option>opencode</option></select></nav><div id="list"></div></aside>
+<section>
+<article id="empty" class="empty">正在等待本项目的事件<br>请在原终端照常使用已接入的 Agent。</article>
+<article id="detail" hidden>
+<div class="top">
+  <div class="identity"><div class="flex"><h1 id="title"></h1><span id="status"></span></div><code id="trace"></code></div>
+  <div id="numbers" class="numbers"></div>
+</div>
+<p id="gaps"></p>
+<div class="heading"><h2>执行时间线</h2><span id="total"></span><small id="recent"></small></div>
+<div id="overview" hidden aria-label="执行全程">
+  <div class="flex"><time id="from"></time><div class="track"></div><time id="until"></time></div>
+  <div class="legend">
+    <small class="thinking">思考</small><small class="tool">工具</small>
+    <small class="error">失败</small><small class="other" title="没有思考或工具执行记录的时间">其他</small>
+    <small id="thoughtInfo"></small>
+  </div>
+</div>
+<div class="filters" role="search" aria-label="筛选执行明细">
+  <label class="search">
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/></svg>
+    <input id="query" type="search" autocomplete="off" spellcheck="false" aria-label="搜索步骤、命令或用途" placeholder="搜索步骤、命令或用途">
+  </label>
+  <select id="kind" aria-label="步骤类型">
+    <option value="">全部步骤</option><option value="thinking">模型思考</option><option value="tool">工具调用</option>
+    <option value="shell">执行命令</option><option value="agent">Agent</option><option value="model">模型调用</option>
+  </select>
+  <select id="outcome" aria-label="执行状态">
+    <option value="">全部状态</option><option value="failed">失败</option><option value="retry">重试</option>
+    <option value="running">运行中</option><option value="succeeded">成功</option><option value="finished">已结束</option>
+    <option value="requested">已请求</option><option value="waiting">等待授权</option><option value="cancelled">已取消</option>
+    <option value="rejected">已拒绝</option><option value="unknown">未知</option>
+  </select>
+  <button id="reset" class="action" hidden>重置</button>
+  <small id="matches" aria-live="polite"></small>
+</div>
+<div id="timeline">
+<div class="line fields"><span>步骤 / 命令</span><span>开始执行</span><span></span><span>执行结束</span><button id="sort" aria-pressed="false" title="按耗时从长到短排序">耗时 ↕</button><span>状态 / 退出码</span></div>
+<div id="rows"></div>
+</div>
+</article>
+</section></main>
+<script nonce="__NONCE__">
+const $=id=>document.getElementById(id), api='/v1/projects/__PROJECT__/'
+const labels={succeeded:'成功',failed:'失败',running:'运行中',requested:'已请求',waiting:'等待授权',cancelled:'已取消',rejected:'已拒绝',finished:'已结束',unknown:'未知'}
+const names={agent:'主 Agent',subagent:'子 Agent',model:'模型调用',reasoning:'模型思考',shell:'执行命令',read:'读取文件',write:'写入文件',search:'搜索',edit:'编辑文件',delegate:'委派任务',fetch:'网页请求',plan:'任务计划',tool:'工具调用'}
+const traces=new Map(), nodes=new Map()
+let current, selected, source, fetching=0, refresh=false
+function el(tag,value,cls=''){const e=document.createElement(tag);e.textContent=value;e.className=cls;return e}
+function tag(state){return el('span',labels[state]||state,'tag '+state)}
+function net(text,off){$('net').textContent=text;$('net').className=off?'off':''}
+const clock=new Intl.DateTimeFormat('zh-CN',{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'})
+function when(s){return s?clock.format(new Date(s)):'—'}
+function instant(s){
+  const cell=el('time',when(s))
+  if(s){
+    cell.dateTime=s
+    cell.append(el('span','.'+String(new Date(s).getMilliseconds()).padStart(3,'0'),'ms'))
+    cell.title=cell.textContent
+  }
+  return cell
+}
+function merge(map,id,data){if((map.get(id)?.version||0)<data.version)map.set(id,data)}
+function put(data){merge(traces,data.trace_id,data)}
+async function choose(id){
+  if(current===id)return
+  current=id;selected=null;nodes.clear();const n=++fetching
+  resetFilters()
+  if(!id)return
+  const res=await fetch('/v1/traces/'+encodeURIComponent(id)+'/snapshot')
+  if(res.ok && n===fetching){
+    const s=await res.json()
+    if(n!==fetching)return
+    put(s.trace);s.spans.forEach(x=>merge(nodes,x.span_id,x));schedule()
+  }
+}
+function schedule(){if(!refresh){refresh=true;requestAnimationFrame(()=>{refresh=false;render()})}}
+function duration(ms){
+  if(ms<0)return '—'
+  if(ms<1000)return ms+' ms'
+  if(ms<60000)return (ms/1000).toFixed(2)+' s'
+  return Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s'
+}
+function milliseconds(node,now=Date.now()){
+  if(!node.started_at||(!node.ended_at&&node.status!=='running'))return null
+  const ms=(node.ended_at?Date.parse(node.ended_at):now)-Date.parse(node.started_at)
+  return ms>=0?ms:null
+}
+function elapsed(node){
+  const ms=milliseconds(node)
+  return ms==null?'—':duration(ms)
+}
+function tokenStat(label,usage,field){
+  const total=usage?.turn?.[field]
+  if(total!=null)return [label,total]
+  // Use the latest counts per model call. Session totals can span several turns.
+  let sum=0,count=0
+  for(const [key,detail] of Object.entries(usage||{})){
+    if(!key.startsWith('model.')||key==='model.unknown')continue
+    const value=detail?.[field]
+    if(!Number.isSafeInteger(value)||value<0)continue
+    sum+=value;count++
+  }
+  return count?[label,sum,count+' 条明细合计']:[label,null]
+}
+const routes={direct:'直连',default:'默认网络',proxy:'指定代理'}
+function requestLabel(r){
+  if(r.status==='timeout')return '超时 · 28'
+  if(r.exit_code)return 'curl '+r.exit_code
+  if(r.http===0)return '无响应'
+  return r.http?'HTTP '+r.http:'结果未知'
+}
+function outcome(x,t){
+  if(x.status==='running'&&t.ended_at&&!x.ended_at)return {state:'unknown',label:'未收到结束'}
+  if(!x.commands?.curl||['requested','waiting','running','cancelled','rejected'].includes(x.status)){
+    return {state:x.status,label:labels[x.status]||x.status}
+  }
+  const calls=x.curl_requests||[]
+  const failed=calls.filter(r=>['failed','timeout'].includes(r.status)).length
+  if(failed)return {state:'failed',label:calls.length===1?requestLabel(calls[0]):failed+'/'+calls.length+' 失败'}
+  if(x.status==='failed')return {state:'failed',label:'命令失败'}
+  const known=calls.filter(r=>r.status!=='unknown').length
+  if(!known)return {state:'unknown',label:'结果未知'}
+  if(known<calls.length)return {state:'unknown',label:known+'/'+calls.length+' 已确认'}
+  const count=calls.length>1?' ×'+calls.length:''
+  return {state:calls.every(r=>r.status==='succeeded')?'succeeded':'unknown',
+    label:calls.every(r=>r.http===calls[0].http)?requestLabel(calls[0])+count:'请求成功'}
+}
+function requestSummary(step,result,x){
+  const calls=x.curl_requests||[]
+  const targets=calls.map(r=>r.target||'未知目标')
+  const route=calls.length&&calls.every(r=>r.route===calls[0].route)?routes[calls[0].route]:''
+  const summary=el('span','','command')
+  const count=calls.length>1?' ×'+calls.length:''
+  const names=Object.keys(x.commands).map(name=>name==='curl'?name+count:name)
+  summary.append(el('code',names.join(' · ')))
+  if(calls.length)summary.append(el('span',' · '+[route,targets.join('、')].filter(Boolean).join(' · ')))
+  step.classList.add('has-command','has-curl')
+  step.append(summary)
+  step.title=calls.map((r,i)=>[targets[i],routes[r.route],r.timeout_s?'限时 '+r.timeout_s+' s':'',requestLabel(r)].filter(Boolean).join(' · ')).join('\n')
+  if(x.exit_code!=null)result.append(el('code','Shell '+x.exit_code,'shell'))
+  result.title=[step.title,x.exit_code!=null?'Shell 退出码 '+x.exit_code:''].filter(Boolean).join('\n')
+}
+function requestDetails(x){
+  const details=el('div','','calls')
+  details.append(el('small','curl 调用明细 · Shell 退出码 '+(x.exit_code??'—')))
+  x.curl_requests.forEach((r,i)=>{
+    const line=el('div','')
+    line.append(el('code',(i+1)+'. '+(r.target||'未知目标')),el('span',routes[r.route]))
+    if(r.timeout_s)line.append(el('small','限时 '+r.timeout_s+' s'))
+    if(r.http!=null)line.append(el('code',r.http?'HTTP '+r.http:'未收到 HTTP 响应'))
+    if(r.exit_code!=null)line.append(el('code','curl 退出码 '+r.exit_code))
+    line.append(el('span',r.status==='timeout'?'超时':labels[r.status],'tag '+(r.status==='timeout'?'failed':r.status)))
+    details.append(line)
+  })
+  return details
+}
+function category(x){
+  if(x.name==='reasoning')return 'thinking'
+  if(x.kind==='model'||x.name==='model')return 'model'
+  return x.name==='agent'||x.name==='subagent'?'agent':'tool'
+}
+function at(x){return x.started_at||x.requested_at||x.ended_at||''}
+function byTime(a,b){return (at(a)||'~').localeCompare(at(b)||'~')}
+let sortOrder=0, matched=null, page=0
+function filterChanged(){
+  selected=null;page=0
+  $('timeline').scrollTop=0
+  schedule()
+}
+function resetFilters(){
+  $('query').value=$('kind').value=$('outcome').value=''
+  sortOrder=0
+  filterChanged()
+}
+function searchText(x,t){
+  const {state,label}=outcome(x,t)
+  const requests=(x.curl_requests||[]).flatMap(r=>[r.target,routes[r.route],requestLabel(r)])
+  return [names[x.name],x.name,labels[state],label,x.retry_of?'重试':'',
+    ...Object.entries(x.commands||{}).flat(),...requests].join(' ').toLowerCase()
+}
+function visibleSteps(spans,t){
+  const query=$('query').value.trim().toLowerCase(),kind=$('kind').value,status=$('outcome').value
+  const filtering=!!(query||kind||status)
+  const result=spans.filter(x=>{
+    if(kind&&kind!==category(x)&&kind!==x.name)return false
+    if(status==='retry'&&!x.retry_of)return false
+    if(status&&status!=='retry'&&status!==outcome(x,t).state)return false
+    return !query||searchText(x,t).includes(query)
+  })
+  matched=filtering?new Set(result.map(x=>x.span_id)):null
+  $('reset').hidden=!filtering&&!sortOrder
+  $('matches').textContent=(filtering?result.length+' / ':'')+spans.length+' 条'
+  $('sort').textContent='耗时 '+['↕','↓','↑'][sortOrder]
+  $('sort').title=['按耗时从长到短排序','按耗时从短到长排序','恢复时间顺序'][sortOrder]
+  $('sort').setAttribute('aria-pressed',String(!!sortOrder))
+  if(sortOrder){
+    const now=Date.now()
+    const times=new Map(result.map(x=>[x,t.ended_at&&!x.ended_at?null:milliseconds(x,now)]))
+    result.sort((a,b)=>{
+      const left=times.get(a),right=times.get(b)
+      if(left==null||right==null)return Number(left==null)-Number(right==null)
+      return sortOrder===1?right-left:left-right
+    })
+  }
+  return result
+}
+function showNode(id){
+  selected=id
+  schedule()
+  requestAnimationFrame(()=>{
+    const row=$('rows').querySelector('[aria-expanded=true]')
+    row?.scrollIntoView({block:'center'})
+    row?.focus({preventScroll:true})
+  })
+}
+// At a shared timestamp, successive clicks cycle through overlapping calls.
+function selectBar(event){
+  const bars=event.detail?document.elementsFromPoint(event.clientX,event.clientY)
+    .filter(element=>element.classList.contains('bar')):[]
+  const index=bars.findIndex(bar=>bar.dataset.span===selected)
+  const bar=bars.length?bars[(index+1)%bars.length]:event.currentTarget
+  showNode(bar.dataset.span)
+}
+let ordered=[]
+function overview(t,spans,tick=false){
+  const root=nodes.get(t.root_span_id)
+  const start=t.started_at||root?.started_at
+  const stop=t.ended_at||root?.ended_at
+  const live=t.status==='running'&&!stop
+  const from=start||at(spans.find(at)||{})
+  const box=$('overview')
+  box.hidden=!from
+  if(!from){$('total').textContent='';return}
+  const begin=Date.parse(from)
+  const end=live?Date.now():stop?Date.parse(stop):spans.reduce((last,x)=>
+    Math.max(last,Date.parse(x.ended_at||at(x)||from)),begin)
+  const range=Math.max(end-begin,1)
+  $('from').textContent=when(from)
+  $('until').textContent=live?'现在':when(new Date(end))
+  $('total').textContent=(start&&(live||stop)?'总耗时 ':'已观测 ')+duration(end-begin)
+  const pos=time=>Math.min(100,Math.max(0,100*(time-begin)/range))
+  const track=box.querySelector('.track'),bars=[]
+  for(const x of spans){
+    const name=category(x)
+    if(!['thinking','tool'].includes(name)||!at(x))continue
+    const active=live&&x.status==='running'
+    const left=Date.parse(at(x))
+    const right=x.ended_at?Date.parse(x.ended_at):active?end:left
+    const point=!x.started_at||right<=left
+    const offset=pos(point?right:left)
+    const size=point?0:pos(right)-offset
+    // Keep the hovered or focused button alive as the time scale advances.
+    const bar=tick?track.children[bars.length]:el('button','','bar '+name)
+    bar.dataset.span=x.span_id
+    if(!tick){
+      bar.disabled=!!matched&&!matched.has(x.span_id)
+      bar.classList.toggle('dimmed',bar.disabled)
+    }
+    bar.classList.toggle('point',point)
+    bar.classList.toggle('active',active)
+    bar.classList.toggle('error',['failed','rejected'].includes(x.status))
+    bar.classList.toggle('picked',selected===x.span_id)
+    bar.style.left='min('+offset+'%, 100% - '+(point?10:4)+'px)'
+    bar.style.width=point?'10px':'max(4px,'+size+'%)'
+    bar.title=[names[x.name]||x.name,...Object.keys(x.commands||{}),when(at(x)),
+      x.status==='running'&&!live?'未收到结束事件':labels[x.status],point?'':elapsed(x)].filter(Boolean).join(' · ')
+    bar.setAttribute('aria-label',bar.title)
+    bar.onclick=selectBar
+    bars.push(bar)
+  }
+  if(!tick)track.replaceChildren(...bars)
+}
+function render(){
+  const list=[...traces.values()].filter(t=>!$('filter').value||t.engine===$('filter').value)
+  list.sort((a,b)=>b.updated_at.localeCompare(a.updated_at))
+  if(!list.some(t=>t.trace_id===current))choose(list[0]?.trace_id)
+  $('list').replaceChildren(...list.slice(0,100).map(t=>{
+    const btn=el('button','',current===t.trace_id?'chosen':'')
+    btn.dataset.trace=t.trace_id
+    btn.dataset.updated=t.updated_at
+    btn.dataset.version=t.version
+    const line=el('div','','flex')
+    line.append(el('b',t.engine),tag(t.status))
+    btn.append(line,el('code',when(t.updated_at)+' · '+t.trace_id.slice(-8)))
+    btn.onclick=()=>{closeTasks();choose(t.trace_id)};return btn
+  }))
+  const t=traces.get(current)
+  $('empty').hidden=!!t;$('detail').hidden=!t
+  if(!t)return
+  $('title').textContent=t.engine
+  $('trace').textContent=$('trace').title=current
+  $('status').replaceChildren(tag(t.status))
+  $('numbers').replaceChildren(...[['工具',t.tools],['失败',t.failures],['重试',t.retries],
+    tokenStat('输入 Token',t.usage,'input'),tokenStat('输出 Token',t.usage,'output')].map(([name,v,note])=>{
+    const cell=el('div','');cell.append(el('small',name),el('b',v??'—'))
+    if(name==='失败'&&v>0)cell.className='warn'
+    if(note)cell.append(el('small',note))
+    return cell
+  }))
+  $('gaps').textContent=t.gaps.length?'采集缺口 · '+t.gaps.join(' / '):''
+  $('recent').textContent='最近事件 '+when(t.updated_at)
+  const all=[...nodes.values()]
+  const tokens=all.reduce((sum,x)=>sum+(x.reasoning_tokens||0),0)
+  ordered=all.filter(x=>x.name!=='model_step').sort(byTime)
+  const spans=visibleSteps(ordered,t)
+  $('thoughtInfo').textContent=[tokens?'思考 '+tokens+' Token':'',
+    ordered.some(x=>x.name==='reasoning')?'':'未收到思考事件'].filter(Boolean).join(' · ')
+  overview(t,ordered)
+  const rows=[]
+  if(!spans.length)rows.push(el('p',matched?'没有匹配的步骤，试试其他关键词或重置筛选。':'等待步骤事件…','empty'))
+  // Keep the DOM bounded while allowing search and navigation through the entire trace.
+  const limit=250
+  const index=spans.findIndex(x=>x.span_id===selected)
+  const newestFirst=!matched&&!sortOrder
+  if(index>=0)page=Math.floor((newestFirst?spans.length-1-index:index)/limit)
+  page=Math.min(page,Math.max(0,Math.ceil(spans.length/limit)-1))
+  const start=newestFirst?spans.length-(page+1)*limit:page*limit
+  const first=Math.max(0,start),last=Math.min(spans.length,start+limit)
+  function pageLink(label,nextPage){
+    const button=el('button',label,'action')
+    button.onclick=()=>{page=nextPage;selected=null;$('timeline').scrollTop=0;schedule()}
+    rows.push(button)
+  }
+  if(first>0)pageLink('↑ 前面还有 '+first+' 条',page+(newestFirst?1:-1))
+  for(const x of spans.slice(first,last)){
+    let p=x.parent_span_id, depth=0
+    while(p&&depth<6){depth++;p=nodes.get(p)?.parent_span_id}
+    const row=el('button','','line row')
+    row.dataset.id=x.span_id
+    row.setAttribute('aria-expanded',String(selected===x.span_id))
+    const step=el('span','',(depth?'step child ':'step ')+category(x))
+    step.style.setProperty('--depth',depth)
+    step.append(el('b',names[x.name]||x.name))
+    if(x.retry_of)step.append(el('small','重试'))
+    const result=el('span','','outcome')
+    const {state,label}=outcome(x,t)
+    result.append(el('span',label,'tag '+state))
+    if(x.commands?.curl)requestSummary(step,result,x)
+    else if(x.commands){
+      const commands=Object.entries(x.commands)
+      const summary=el('span','','command')
+      summary.append(el('code',Object.keys(x.commands).join(' · ')))
+      if(commands.length===1)summary.append(el('span',' · '+commands[0][1],'purpose'))
+      step.classList.add('has-command')
+      step.title=commands.map(([name,use])=>name+' · '+use).join('\n')
+      step.append(summary)
+    }
+    const incomplete=x.status==='running'&&!!t.ended_at&&!x.ended_at
+    if(!x.commands?.curl&&x.exit_code!=null)result.append(el('code','exit '+x.exit_code))
+    const start=instant(x.started_at)
+    if(!x.started_at&&x.requested_at)start.title='请求时间 '+when(x.requested_at)
+    row.append(step,start,el('span',x.started_at?'→':'','arrow'),instant(x.ended_at),el('span',incomplete?'—':elapsed(x),'duration'),result)
+    row.onclick=()=>{selected=selected===x.span_id?null:x.span_id;schedule()}
+    rows.push(row)
+    if(selected===x.span_id){
+      if(x.curl_requests?.length)rows.push(requestDetails(x))
+      rows.push(el('pre',JSON.stringify(x,null,2)))
+    }
+  }
+  if(last<spans.length)pageLink('↓ 后面还有 '+(spans.length-last)+' 条',page+(newestFirst?-1:1))
+  $('rows').replaceChildren(...rows)
+}
+async function openStream(){
+  source?.close()
+  let data
+  try{
+    const r=await fetch(api+'traces')
+    if(!r.ok)throw new Error(r.status)
+    data=await r.json()
+  }catch{
+    net('读取失败 · 正在重试',true)
+    setTimeout(openStream,3000)
+    return
+  }
+  traces.clear();nodes.clear();current=null;fetching++
+  data.traces.forEach(put);schedule()
+  source=new EventSource(api+'events?after='+data.cursor)
+  source.onopen=()=>net('实时连接',false)
+  source.onerror=()=>net('连接中断 · 正在重连',true)
+  source.addEventListener('trace.upsert',e=>{put(JSON.parse(e.data));schedule()})
+  source.addEventListener('span.upsert',e=>{
+    const x=JSON.parse(e.data)
+    if(x.trace_id===current){merge(nodes,x.span_id,x);schedule()}
+  })
+  source.addEventListener('stream.reset',openStream)
+}
+$('filter').onchange=schedule
+$('query').oninput=filterChanged
+$('kind').onchange=$('outcome').onchange=filterChanged
+$('reset').onclick=resetFilters
+$('sort').onclick=()=>{sortOrder=(sortOrder+1)%3;filterChanged()}
+function closeTasks(){$('tasks').setAttribute('aria-expanded','false')}
+$('tasks').onclick=()=>{const button=$('tasks');button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'))}
+document.addEventListener('click',e=>{if(!e.target.closest('#sidebar,#tasks'))closeTasks()})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTasks()})
+setInterval(()=>{
+  const t=traces.get(current)
+  if(refresh||t?.status!=='running')return
+  overview(t,ordered,true)
+  document.querySelectorAll('.row').forEach(row=>{
+    const x=nodes.get(row.dataset.id)
+    if(x?.status==='running')row.querySelector('.duration').textContent=elapsed(x)
+  })
+},500)
+openStream()
+</script></html>

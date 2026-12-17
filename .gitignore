@@ -1,0 +1,23 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+build/
+.ruff_cache/
+.pytest_cache/
+*.sqlite*
+.DS_Store
+
+# Local agent integrations and runtime data
+/.codex/
+/.opencode/
+/.claude/settings.local.json
+.agent-trace/
+node_modules/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.log
