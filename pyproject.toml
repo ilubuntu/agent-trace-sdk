@@ -14,7 +14,8 @@ dependencies = []
 agent-trace = "agent_trace.cli:main"
 
 [tool.setuptools.package-data]
-agent_trace = ["*.html", "*.mjs"]
+agent_trace = ["*.html"]
+"agent_trace.engines.opencode" = ["*.mjs"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

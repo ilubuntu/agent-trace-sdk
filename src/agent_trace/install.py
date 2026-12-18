@@ -9,16 +9,12 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .curlmeta import PUBLIC_HOSTS, SIGNAL
-from .native import COMMANDS
+from .content import read_policy
+from .engines import ENGINES
 from .storage import connect, initialize, storage_path
 
-CONFIG = {"claude-code": ".claude/settings.local.json", "codex": ".codex/hooks.json",
-          "opencode": ".opencode/plugins/agent-trace.js"}
-COMMON = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
-          "PostToolUse", "SubagentStart", "SubagentStop", "Stop"]
-HOOKS = {"claude-code": COMMON + ["PostToolUseFailure"],
-         "codex": COMMON + ["Interrupt", "PreModelRequest", "PostModelRequest"]}
+CONFIG = {name: adapter.config for name, adapter in ENGINES.items()}
+HOOKS = {name: list(adapter.hooks) for name, adapter in ENGINES.items() if adapter.hooks}
 
 
 def _file(project, agent):
@@ -62,16 +58,8 @@ def _hash(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _plugin(command):
-    template = Path(__file__).with_name("plugin.mjs").read_text()
-    for name, value in (("COMMANDS", list(COMMANDS)), ("PUBLIC_HOSTS", PUBLIC_HOSTS),
-                        ("SIGNAL", SIGNAL), ("RELAY", command)):
-        template = template.replace(f"__{name}__", json.dumps(value))
-    return template
-
-
 def _owned(agent, text, meta):
-    if agent == "opencode":
+    if ENGINES[agent].channel == "plugin":
         return _hash(text) == meta["sha"]
     hooks = _parse(text).get("hooks", {})
     return all(isinstance(hooks.get(t), list) and hooks[t].count(meta["entry"]) == 1
@@ -79,6 +67,7 @@ def _owned(agent, text, meta):
 
 
 def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> dict:
+    adapter = ENGINES[agent]
     target = _file(project, agent)
     directory = storage_path(project)
     manifest = directory / (agent + ".json")
@@ -88,7 +77,7 @@ def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> d
                str(directory), agent]
     meta = json.loads(manifest.read_text()) if manifest.exists() else None
     result = {"agent": agent, "file": CONFIG[agent], "dry_run": dry_run,
-              "capture": "metadata", "events": HOOKS.get(agent, ["plugin"])}
+              "capture": "content" if read_policy(directory) else "metadata", "events": HOOKS.get(agent, ["plugin"])}
     if meta:
         if not existing or not _owned(agent, text, meta):
             raise ValueError("managed configuration has changed; no files modified")
@@ -98,14 +87,29 @@ def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> d
         else:
             if meta["command"] != command:
                 raise ValueError("interpreter has changed; uninstall before reinstalling")
-            if agent != "opencode":
-                return dict(result, state="installed")
-            new = _plugin(command)
-            if text == new:
-                return dict(result, state="installed")
+            if adapter.channel == "plugin":
+                new = adapter.render_plugin(command)
+                if text == new:
+                    return dict(result, state="installed")
+                meta["sha"] = _hash(new)
+            else:
+                missing = [key for key in HOOKS[agent] if key not in meta["events"]]
+                if not missing:
+                    return dict(result, state="installed")
+                config = _parse(text)
+                hooks = config["hooks"]
+                for key in missing:
+                    if key in hooks and key not in meta["keys"]:
+                        meta["keys"].append(key)
+                    group = hooks.setdefault(key, [])
+                    if not isinstance(group, list) or meta["entry"] in group:
+                        raise ValueError("conflicting project hook configuration")
+                    group.append(meta["entry"])
+                meta["events"].extend(missing)
+                new = _json(config)
+                result["added"] = missing
             state = "update"
-            meta["sha"] = _hash(new)
-        if uninstall and agent != "opencode":
+        if uninstall and adapter.channel == "hook":
             config = _parse(text)
             hooks = config["hooks"]
             for key in meta["events"]:
@@ -121,10 +125,10 @@ def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> d
     else:
         state = "install"
         meta = dict(command=command, existing=existing)
-        if agent == "opencode":
+        if adapter.channel == "plugin":
             if existing:
                 raise ValueError("plugin already exists and is unmanaged")
-            new = _plugin(command)
+            new = adapter.render_plugin(command)
             meta["sha"] = _hash(new)
         else:
             config = _parse(text)
@@ -150,8 +154,9 @@ def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> d
             manifest.unlink()
         else:
             _save(manifest, _json(meta))
-            with closing(connect(directory, "queue.db")) as db, db:
-                db.execute("DELETE FROM activity WHERE engine=?", (agent,))
+            if state == "install":
+                with closing(connect(directory, "queue.db")) as db, db:
+                    db.execute("DELETE FROM activity WHERE engine=?", (agent,))
     return dict(result, state=state)
 
 
@@ -167,18 +172,18 @@ def doctor(project: Path, agent: str) -> dict:
     if (directory / "queue.db").exists():
         with closing(connect(directory, "queue.db")) as db:
             seen = db.execute("SELECT seen FROM activity WHERE engine=?", (agent,)).fetchone()
-    executable = shutil.which("claude" if agent == "claude-code" else agent)
+    adapter = ENGINES[agent]
+    executable = shutil.which(adapter.executable)
     version = None
     if executable:
         binary = Path(executable).resolve()
-        expected = {"claude-code": "@anthropic-ai/claude-code", "opencode": "opencode-ai", "codex": "@openai/codex"}
         for folder in list(binary.parents)[:2]:
             package = folder / "package.json"
             if not package.is_file() or package.stat().st_size > 262144:
                 continue
             try:
                 info = json.loads(package.read_text())
-                if isinstance(info, dict) and info.get("name") == expected[agent]:
+                if isinstance(info, dict) and info.get("name") == adapter.package:
                     version = info.get("version")
                     break
             except (ValueError, OSError):
@@ -186,5 +191,4 @@ def doctor(project: Path, agent: str) -> dict:
     return dict(agent=agent, executable=bool(executable), version=version,
                 configured=configured, last_event_unix=seen[0] if seen else None,
                 host="events_observed" if configured and seen else "unverified",
-                hint=("Review project trust and /hooks in Codex. Start a fresh session."
-                      if agent == "codex" else "Verify project trust and plugin settings. Start a fresh session."))
+                hint=adapter.hint)

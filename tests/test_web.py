@@ -40,7 +40,9 @@ class WebTest(unittest.TestCase):
         self.assertIsNone(page.getheader("Set-Cookie"))
         index = page.read()
         self.assertNotIn(b'/pair', index)
-        self.assertNotIn(b'type="password"', index)
+        # API credentials have a password field, but reading traces still needs no sign-in.
+        self.assertEqual(index.count(b'type="password"'), 1)
+        self.assertIn(b'id="apiKey" type="password"', index)
         traces = self.call(self.api + "traces")
         self.assertEqual(traces.status, 200)
         self.assertIsNone(traces.getheader("Set-Cookie"))
@@ -54,6 +56,53 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call(self.api + "events", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
         self.assertEqual(self.call("/v1/projects/other/traces").status, 404)
         self.assertEqual(self.call(self.api + "traces", Origin=self.server.origin).status, 200)
+
+    def test_delete_requires_same_origin_exact_versions_and_finished_turns(self):
+        def emit(event, turn):
+            receive(str(self.path), "codex", json.dumps({
+                "hook_event_name": event, "session_id": "same", "turn_id": turn}).encode())
+
+        def turns(count, finished):
+            for _ in range(100):
+                data = json.load(self.call(self.api + "traces"))
+                if len(data["traces"]) == count and sum(
+                        t["status"] == "finished" for t in data["traces"]) == finished:
+                    return data["traces"]
+                time.sleep(.02)
+            self.fail("missing test turns")
+
+        emit("UserPromptSubmit", "one")
+        emit("Stop", "one")
+        emit("UserPromptSubmit", "two")
+        active, done = turns(2, 1)
+        by_session = self.api + "sessions/" + done["session_id"]
+        by_turn = self.api + "traces/" + done["trace_id"]
+        headers = {"Content-Type": "application/json", "Origin": self.server.origin}
+        body = json.dumps({done["trace_id"]: done["version"]})
+        self.assertEqual(self.call(by_turn, "DELETE", body).status, 403)
+        self.assertEqual(self.call(by_turn, "DELETE", body, **dict(headers, Origin="http://example.com")).status, 403)
+        self.assertEqual(self.call(by_turn, "DELETE", body, **dict(headers, Host="bad")).status, 403)
+        self.assertEqual(self.call(by_turn, "DELETE", "{}", **headers).status, 400)
+        self.assertEqual(self.call(by_session, "DELETE", body, **headers).status, 409)
+        emit("Stop", "two")
+        turns(2, 2)
+        self.assertEqual(self.call(by_session, "DELETE", body, **headers).status, 409)
+        start = json.load(self.call(self.api + "traces"))["cursor"]
+        stream = self.call(self.api + "events?after=" + str(start))
+        self.assertEqual(json.load(self.call(by_turn, "DELETE", body, **headers))["deleted"], [done["trace_id"]])
+        for _ in range(10):
+            if stream.readline().strip() == b"event: trace.deleted":
+                break
+        else:
+            self.fail("missing deletion event")
+        stream.close()
+        self.assertEqual(self.call("/v1/traces/" + done["trace_id"] + "/snapshot").status, 404)
+        self.assertEqual(self.call("/v1/spans/" + done["root_span_id"]).status, 404)
+        remaining, = turns(1, 1)
+        self.assertEqual(remaining["trace_id"], active["trace_id"])
+        body = json.dumps({remaining["trace_id"]: remaining["version"]})
+        self.assertEqual(self.call(by_session, "DELETE", body, **headers).status, 200)
+        turns(0, 0)
 
     def test_stream_reconnect_and_result(self):
         def emit(t):

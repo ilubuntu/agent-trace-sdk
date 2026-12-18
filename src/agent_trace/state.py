@@ -3,7 +3,8 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
-from .native import TERMINAL, digest
+from .engines import ENGINES
+from .facts import TERMINAL, digest
 
 
 def iso(ms):
@@ -60,22 +61,52 @@ class Reducer:
         self.usage_seq = {}
         self.bindings = {}
         self.models = {}
-        self.claude_messages = {}
+        self.model_steps = {}
+        self.block_trackers = {name: adapter.block_tracker() for name, adapter in ENGINES.items()
+                               if adapter.block_tracker}
+        self.deleted = set()
+        self.last_trace_id = None
+
+    def forget(self, tids):
+        # Retain routing IDs so a delayed result cannot recreate an erased turn.
+        self.deleted.update(tids)
+        for tid in tids:
+            self.traces.pop(tid, None)
+            self.nodes.pop(tid, None)
+        for tracker in self.block_trackers.values():
+            tracker.forget(tids)
+        for cache in (self.usage_seq, self.models, self.model_steps):
+            for key in list(cache):
+                if key[0] in tids:
+                    del cache[key]
 
     def _route(self, f):
         engine, op = f["engine"], f["op"]
         stream = engine, f["stream"]
-        if f["session"]:
+        closing = op == "end" and f.get("reason") in {"session_end", "thread_shutdown"}
+        if f["session"] and not closing:
             self.streams[stream] = f["session"]
-        sid = self.streams.get(stream, f["stream"])
+        sid = f["session"] or self.streams.get(stream, f["stream"])
         session = "s_" + digest(self.project, engine, sid)
+        if closing:
+            tid = self.active.get(session)
+            trace = self.traces.get(tid)
+            if not f["session"] or not trace or trace["status"] != "running":
+                return session, None
+            if f["turn"] and self.turns.get((session, f["turn"])) != tid:
+                return session, None
+            if trace.get("started_at") and stamp(f) < trace["started_at"]:
+                return session, None
+            return session, tid
         if op == "session":
+            if f.get("removed") in self.deleted:
+                self.active[session] = f["removed"]
             if f.get("parent_session"):
                 ps = "s_" + digest(self.project, engine, f["parent_session"])
                 if ps in self.active:
                     self.children[session] = self.active[ps]
             return session, None
-        if op == "notice" and (session not in self.active or
+        if op == "notice" and (session not in self.active or self.active[session] in self.deleted or
                                self.traces[self.active[session]]["status"] in TERMINAL):
             return session, None
         if session in self.children:
@@ -87,11 +118,13 @@ class Reducer:
                 return session, self.turns[key]
             tid = "tr_" + digest(session, f["turn"])
             self.turns[key] = tid
+            if tid in self.deleted:
+                return session, tid
         elif op == "begin":
             tid = "tr_" + digest(session, f["eid"] or f["native"] or f["nonce"])
-            if tid in self.traces:
+            if tid in self.traces or tid in self.deleted:
                 return session, tid
-        elif op == "active" and current and self.traces[current]["status"] in TERMINAL:
+        elif op == "active" and current and (current in self.deleted or self.traces[current]["status"] in TERMINAL):
             tid = "tr_" + digest(session, f["nonce"])
         else:
             tid = current or "tr_" + digest(session, f["nonce"])
@@ -100,18 +133,25 @@ class Reducer:
 
     def apply(self, f):
         session, tid = self._route(f)
-        if tid is None:
+        self.last_trace_id = tid
+        if tid is None or tid in self.deleted:
             return None, []
-        op, kind, name, status = f["op"], f["kind"], f["name"], f["status"]
-        if op == "notice":
-            op = "gap"
         root = node_id(tid, "agent", "root")
-        native = f["native"]
         parent = root
         if f["parent"]:
             parent = node_id(tid, "tool", f["parent"])
         elif f["agent_id"]:
             parent = node_id(tid, "agent", f["agent_id"])
+        adapter = ENGINES.get(f["engine"])
+        tracker = self.block_trackers.get(f["engine"])
+        if tracker:
+            f = tracker.resolve(f, tid, parent)
+            if f is None:
+                return None, []
+        op, kind, name, status = f["op"], f["kind"], f["name"], f["status"]
+        native = f["native"]
+        if op == "notice":
+            op = "gap"
         if session in self.children:
             child = digest(session, "child")
             if op in {"begin", "end", "active"}:
@@ -119,29 +159,18 @@ class Reducer:
                 status = status or "running"
             elif parent == root:
                 parent = node_id(tid, "agent", child)
-        # Claude block_stop carries only the index. Pair it with an explicitly
-        # opened thinking block in the same message, never with text or tools.
-        if op in {"message_start", "thinking_start", "thinking_summary", "block_stop"}:
-            key = (tid, parent, f["stream"])
-            if op == "message_start":
-                self.claude_messages[key] = (native or f["nonce"], {})
-                return None, []
-            message, blocks = self.claude_messages.get(key, (None, {}))
-            index = f["index"]
-            if op == "thinking_summary":
-                if message == native and blocks:
-                    return None, []
-                native = digest(native or f["eid"] or f["nonce"], index)
-            elif op == "thinking_start":
-                if message is None:
-                    message = f["nonce"]
-                    self.claude_messages[key] = (message, blocks)
-                native = blocks[index] = digest(message, index)
+        # PermissionRequest may omit the call ID. Never invent another tool
+        # or guess between concurrent requests for the same command.
+        permission_span = None
+        if f.get("permission_point"):
+            pending = [n for n in self.nodes.get(tid, {}).values()
+                       if n["parent_span_id"] == parent and n["name"] == name
+                       and n["status"] == "requested"
+                       and (not f.get("commands") or n.get("commands") == f["commands"])]
+            if len(pending) == 1:
+                permission_span = native = pending[0]["span_id"]
             else:
-                native = blocks.get(index)
-                if not native:
-                    return None, []
-            op = "span"
+                native, kind, name, status = f["nonce"], "permission", "permission", "finished"
         if op == "span" and kind == "model" and not native:
             # Native hooks may only expose the turn, not a request ID. Pair only
             # one outstanding attempt per agent, and explicitly flag ambiguity.
@@ -156,12 +185,17 @@ class Reducer:
         unknown = op == "span" and not native
         if unknown:
             native = f["eid"] or f["nonce"]
-        span = node_id(tid, kind, native, f["attempt"]) if op == "span" else root
+        span = root
+        if op == "span":
+            span = permission_span or node_id(tid, kind, native, f["attempt"])
         if op == "span" and f["attempt"] is None and kind == "tool" and not f["turn"] and not unknown:
             # Late results carrying a stable tool ID may belong to an older turn.
             ref = (session, native)
             if status in TERMINAL and ref in self.bindings:
                 tid = self.bindings[ref]
+                self.last_trace_id = tid
+                if tid in self.deleted:
+                    return None, []
                 if parent == root:
                     parent = node_id(tid, "agent", "root")
                 root = node_id(tid, "agent", "root")
@@ -175,8 +209,14 @@ class Reducer:
             event_type = {"gap": "capture.gap", "begin": "trace.started", "active": "trace.started",
                           "end": "trace.ended", "usage": "usage.reported"}[op]
         attrs = {k: f[k] for k in ("status", "code", "counts", "mode", "scope", "attempt", "reason",
-                                   "commands", "curl_requests", "reasoning_tokens")
+                                   "commands", "curl_requests", "reasoning_tokens", "step_id", "token_usage",
+                                   "tool_name", "target", "public_summary", "error")
                  if f.get(k) is not None}
+        if adapter and adapter.link_model_steps and op == "span":
+            if kind == "model" and status == "running":
+                self.model_steps[tid, parent] = span
+            elif kind == "tool" and status == "requested" and (tid, parent) in self.model_steps:
+                attrs["step_id"] = self.model_steps[tid, parent]
         if f["retry"]:
             attrs["retry_of"] = node_id(tid, kind, f["retry"])
         elif f["attempt"] is not None and f["attempt"] > 1:
@@ -217,8 +257,21 @@ class Reducer:
             gap(f["reason"])
         if op in ("begin", "active") and not trace["started_at"]:
             trace["started_at"] = stamp(f)
-        if op == "end" and trace["status"] not in TERMINAL:
-            trace.update(status=status, ended_at=stamp(f))
+        if op == "end":
+            if f.get("error"):
+                trace["error"] = f["error"]
+            if trace["status"] not in TERMINAL:
+                trace.update(status=status, ended_at=stamp(f))
+                if f.get("reason") in {"session_end", "thread_shutdown"}:
+                    trace["end_reason"] = f["reason"]
+                    for node in self.nodes[tid].values():
+                        if node["span_id"] != root and node["status"] in {"requested", "waiting", "running"}:
+                            node.update(status="unknown", incomplete=True, version=node["version"] + 1)
+                            changes.append(Change("span.upsert", node.copy()))
+            elif trace.get("end_reason") and f["turn"] and not f.get("reason"):
+                # A delayed explicit result for this exact turn has priority.
+                trace.update(status=status, ended_at=stamp(f))
+                del trace["end_reason"]
         if op == "usage":
             key = f["scope"]
             if key == "model":
@@ -252,8 +305,9 @@ class Reducer:
             node["version"] += 1
             if node["name"] == "tool":
                 node["name"] = name
-            if "reasoning_tokens" in attrs:
-                node["reasoning_tokens"] = attrs["reasoning_tokens"]
+            for key in ("reasoning_tokens", "step_id", "token_usage", "attempt", "tool_name", "target", "public_summary", "error"):
+                if key in attrs:
+                    node[key] = attrs[key]
             if f.get("commands") and not node.get("commands"):
                 node["commands"] = f["commands"]
             if f.get("curl_requests"):
@@ -272,10 +326,16 @@ class Reducer:
                 node["retry_of"] = attrs["retry_of"]
             if status in {"requested", "waiting"}:
                 node["requested_at"] = node["requested_at"] or stamp(f)
+                if status == "waiting":
+                    node["permission_at"] = stamp(f)
             if status == "running":
                 node["started_at"] = node["started_at"] or stamp(f)
             if status in TERMINAL:
                 node["ended_at"] = node["ended_at"] or stamp(f)
+                node.pop("incomplete", None)
+            if adapter and adapter.transcript_source and f["channel"] == "transcript":
+                node["timing_source"] = adapter.transcript_source
+                node["started_at" if status == "running" else "ended_at"] = stamp(f)
             ranks = {"unknown": 0, "requested": 1, "waiting": 2, "running": 3, "finished": 4}
             late_failure = (status == "failed" and before == "succeeded" and f.get("curl_requests"))
             if late_failure or ranks.get(status, 5) > ranks.get(before, 5):

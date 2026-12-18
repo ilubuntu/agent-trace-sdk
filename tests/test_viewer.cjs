@@ -52,6 +52,49 @@ test('Token totals use one scope per field on initial load and live updates', as
   await check('—', '—')
 })
 
+test('Session tree groups turns and confirms turn and session deletions', async t => {
+  const trace = { trace_id:'t1', session_id:'s_abcdefgh', engine:'opencode', status:'finished',
+    updated_at:'2026-01-01T02:00:00Z', version:1, gaps:[] }
+  const page = await openViewer(t, trace)
+  await page.evaluate(trace => {
+    const add = data=>window.stream.dispatchEvent(new MessageEvent('trace.upsert',{data:JSON.stringify(data)}))
+    add({...trace,trace_id:'t2',updated_at:'2026-01-01T02:01:00Z'})
+    add({...trace,trace_id:'t3',updated_at:'2026-01-01T01:00:00Z',session_id:'s_2',status:'running'})
+    window.erased=[]
+    window.fetch=async (url,options)=>{
+      if(!options)return Response.json({trace:{...trace,trace_id:url.split('/')[3]},spans:[]})
+      const deleted=Object.keys(JSON.parse(options.body))
+      window.erased.push([url,options.method,deleted])
+      return Response.json({deleted})
+    }
+  },trace)
+  await page.waitForSelector('.sessionHead small:text("2 轮")')
+  assert.equal(await page.locator('.session').count(),2)
+  assert.equal(await page.locator('.turn').count(),2)
+  assert.equal(await page.locator('.sessionHead .trash:disabled').count(),1)
+  await page.locator('.sessionHead button:first-child').first().click()
+  await page.waitForSelector('.turn',{state:'detached'})
+  assert.equal(await page.locator('.turn').count(),0)
+  await page.locator('.sessionHead button:first-child').first().click()
+  await page.waitForSelector('.turn.chosen [data-trace="t2"]')
+  await page.click('.turn.chosen .trash')
+  await page.click('#removeCancel')
+  assert.deepEqual(await page.evaluate(()=>window.erased),[])
+  await page.click('.turn.chosen .trash')
+  await page.click('#removeConfirm')
+  await page.waitForSelector('.turn.chosen [data-trace="t1"]')
+  await page.click('.sessionHead .trash:enabled')
+  await page.click('#removeConfirm')
+  await page.waitForSelector('.turn.chosen [data-trace="t3"]')
+  assert.deepEqual(await page.evaluate(()=>window.erased),[
+    ['/v1/projects/__PROJECT__/traces/t2','DELETE',['t2']],
+    ['/v1/projects/__PROJECT__/sessions/s_abcdefgh','DELETE',['t1']]
+  ])
+  await page.evaluate(()=>window.stream.dispatchEvent(new MessageEvent('trace.deleted',
+    {data:JSON.stringify({trace_id:'t3'})})))
+  await page.waitForSelector('#empty')
+})
+
 test('Timeline updates one row per call and keeps retries and missing starts distinct', async t => {
   const page = await openViewer(t, {
     trace_id: 'tr_example', engine: 'opencode', status: 'running', version: 1, gaps: [], usage: {}
@@ -109,6 +152,9 @@ test('One track links thinking and overlapping tools, without duplicate model st
     new MessageEvent('span.upsert', {data: JSON.stringify(x)}))), spans)
   await page.waitForSelector('#overview .thinking.point')
   assert.equal(await page.locator('#total').textContent(), '总耗时 10.00 s')
+  assert.equal(await page.locator('#thinkingTime').textContent(),'2.00 s · 20.0%')
+  assert.equal(await page.locator('#toolTime').textContent(),'5.00 s · 50.0%')
+  assert.equal(await page.locator('#overlap').isVisible(),false)
   assert.equal(await page.locator('[data-span="r"]').evaluate(el => el.style.width.includes('20%')), true)
   assert.equal(await page.locator('#overview .track').count(), 1)
   assert.equal(await page.locator('#overview .tool.error').count(), 1)
@@ -125,6 +171,104 @@ test('One track links thinking and overlapping tools, without duplicate model st
   assert.equal(await page.locator('.row').first().locator('b').textContent(), '模型思考')
   await page.setViewportSize({width:375, height:800})
   assert.equal(await page.locator('#overview').evaluate(el => el.scrollWidth > el.clientWidth), false)
+  await page.evaluate(x=>window.stream.dispatchEvent(new MessageEvent('span.upsert',
+    {data:JSON.stringify(x)})), {...spans[3],version:2,ended_at:stamp(6)})
+  await page.waitForSelector('#overlap:text("其中重叠 2.00 s")')
+  assert.equal(await page.locator('#thinkingTime').textContent(),'5.00 s · 50.0%')
+  assert.equal(await page.locator('#toolTime').textContent(),'5.00 s · 50.0%')
+})
+
+test('Wait, output, observed tool gaps and remainder share one wall clock', async t => {
+  const stamp=n=>new Date(1700000000000+1000*n).toISOString()
+  const trace={trace_id:'tr_clock',engine:'opencode',version:1,gaps:[],status:'finished',
+    started_at:stamp(0),ended_at:stamp(20)}
+  const page=await openViewer(t,trace)
+  const items=[
+    ['model_wait',0,3],['model_step',3,15],['reasoning',3,5],
+    ['shell',5,9,'a'],['read',6,7,'a'],['shell',11,12,'a'],
+    ['search',13,15,'b'],['output',16,19]
+  ].map(([name,start,end,step_id],i)=>({trace_id:trace.trace_id,version:1,span_id:'n'+i,
+    status:'finished',name,started_at:stamp(start),ended_at:stamp(end),step_id}))
+  await page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
+  await page.waitForSelector('#overview .bar.output')
+  for(const [key,value] of Object.entries({model_wait:'3.00 s · 15.0%',thinking:'2.00 s · 10.0%',
+    tool:'7.00 s · 35.0%',tool_gap:'2.00 s · 10.0%',output:'3.00 s · 15.0%',other:'3.00 s · 15.0%'})){
+    assert.equal(await page.locator('#'+key+'Time').textContent(),value)
+  }
+  assert.equal(await page.locator('.bar.tool_gap').count(),1)
+  await page.click('.bar.tool_gap')
+  await page.waitForSelector('.row[aria-expanded=true] .tool_gap')
+  await page.click('#kind')
+  await page.check('#kindMenu [value=output]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#matches:text("1 / 8 条")')
+  assert.equal(await page.locator('#toolTime').textContent(),'7.00 s · 35.0%')
+  await page.setViewportSize({width:375,height:810})
+  assert.equal(await page.locator('#overview').evaluate(el=>el.scrollWidth>el.clientWidth),false)
+})
+
+test('Codex shows attempt usage, measured phase times and tool exit status', async t=>{
+  const stamp=n=>new Date(1700000000000+n*1000).toISOString()
+  const use={input:80,output:32,reasoning:12,cached:17}
+  const trace={trace_id:'tr_codex',engine:'codex',version:1,status:'finished',gaps:[],
+    started_at:stamp(0),ended_at:stamp(10),tools:1,failures:1,usage:{'model.a':use}}
+  const page=await openViewer(t,trace)
+  const items=[['model',1,6,{token_usage:use,reasoning_tokens:12}],
+    ['reasoning',2,4,{timing_source:'codex_item'}],['output',4,5,{timing_source:'codex_item'}],
+    ['shell',6,7,{status:'failed',exit_code:1,permission_at:stamp(5),timing_source:'codex_item'}]]
+    .map(([name,start,end,extra])=>({trace_id:trace.trace_id,span_id:name,name,status:'finished',
+      version:1,started_at:stamp(start),ended_at:stamp(end),...extra}))
+  await page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
+  await page.waitForSelector('.step.model .thoughtNote')
+  assert.equal(await page.locator('.step.model .thoughtNote').textContent(),
+    '首段前 1.00 s · 输入 80 · 输出 32 · 思考 12 · 缓存 17')
+  assert.equal(await page.locator('#thoughtInfo').textContent(),'缓存 17 Token · 思考 12 Token')
+  assert.equal(await page.locator('#thinkingTime').textContent(),'2.00 s · 20.0%')
+  assert.equal(await page.locator('#outputTime').textContent(),'1.00 s · 10.0%')
+  assert.equal(await page.locator('#otherTime').textContent(),'4.00 s · 40.0%')
+  assert.equal(await page.locator('#overlap').textContent(),'其中重叠 3.00 s')
+  await page.fill('#query','请求授权')
+  await page.waitForSelector('#matches:text("1 / 4 条")')
+  assert.equal(await page.locator('.outcome code').textContent(),'exit 1')
+})
+
+test('Session closure stops the clock without implying a successful result', async t=>{
+  const trace={trace_id:'tr_closed',engine:'codex',version:1,status:'finished',gaps:[],
+    end_reason:'thread_shutdown',started_at:'2026-12-17T13:15:04.000Z',ended_at:'2026-12-17T13:16:40.000Z'}
+  const page=await openViewer(t,trace)
+  await page.waitForSelector('#gaps:text("线程已关闭")')
+  assert.match(await page.locator('#gaps').textContent(),/执行结果未知/)
+  assert.equal(await page.locator('#total').textContent(),'观测至关闭 1m 36s')
+  assert.equal(await page.locator('#status').textContent(),'已结束')
+  await page.evaluate(x=>window.stream.dispatchEvent(new MessageEvent('span.upsert',
+    {data:JSON.stringify(x)})),{trace_id:trace.trace_id,version:1,span_id:'unresolved',
+    name:'shell',status:'unknown',incomplete:true,started_at:trace.started_at})
+  await page.waitForSelector('.row .unknown:text("未收到结束")')
+  assert.equal(await page.locator('.row .duration').textContent(),'—')
+})
+
+test('Legacy gaps need one enclosing step and no parallel work in the gap', async t => {
+  const stamp=n=>new Date(1700000000000+1000*n).toISOString()
+  const trace={trace_id:'tr_legacy',engine:'opencode',version:1,gaps:[],status:'finished',
+    started_at:stamp(0),ended_at:stamp(20)}
+  const page=await openViewer(t,trace)
+  const items=[
+    ['model_step',0,6],['read',1,2],['shell',4,5],
+    ['model_step',6,16],['reasoning',7,13],['output',8,11],['read',9,10],['shell',12,14],
+    ['read',15,17],['shell',18,19],['output',null,20]
+  ].map(([name,start,end],i)=>({trace_id:trace.trace_id,version:1,span_id:'legacy'+i,
+    status:'finished',name,started_at:start===null?null:stamp(start),ended_at:stamp(end)}))
+  await page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
+  await page.waitForSelector('#overview .bar.tool_gap')
+  assert.equal(await page.locator('.bar.tool_gap').count(),1)
+  assert.equal(await page.locator('#tool_gapTime').textContent(),'2.00 s · 10.0%')
+  assert.equal(await page.locator('#model_waitTime').isVisible(),false)
+  assert.equal(await page.locator('#outputTime').textContent(),'3.00 s · 15.0%')
+  assert.equal(await page.locator('#overlap').textContent(),'其中重叠 4.00 s')
+  assert.equal(await page.locator('#otherTime').textContent(),'6.00 s · 30.0%')
 })
 
 test('Live thinking stays on one bar, then stops on its reported end', async t => {
@@ -161,7 +305,9 @@ test('Search, type, status and duration sorting work together as events arrive',
   const rows = page.locator('#rows .row')
   const ids = () => rows.evaluateAll(els => els.map(el=>el.dataset.id))
   await page.fill('#query','  GIT status ')
-  await page.selectOption('#kind','shell')
+  await page.click('#kind')
+  await page.check('#kindMenu [value=shell]')
+  await page.keyboard.press('Escape')
   await page.selectOption('#outcome','failed')
   await page.waitForSelector('#matches:text("1 / 3 条")')
   assert.deepEqual(await ids(), ['a'])
@@ -172,7 +318,10 @@ test('Search, type, status and duration sorting work together as events arrive',
   await page.selectOption('#outcome','retry')
   await page.waitForSelector('#matches:text("1 / 3 条")')
   assert.deepEqual(await ids(), ['b'])
-  await page.selectOption('#kind','thinking')
+  await page.click('#kind')
+  await page.uncheck('#kindMenu [value=shell]')
+  await page.check('#kindMenu [value=thinking]')
+  await page.keyboard.press('Escape')
   await page.waitForSelector('#rows .empty')
   await page.click('#reset')
   await page.waitForSelector('#reset',{state:'hidden'})
@@ -181,6 +330,78 @@ test('Search, type, status and duration sorting work together as events arrive',
     await page.waitForSelector('#rows .row:first-child[data-id="'+order[0]+'"]')
     assert.deepEqual(await ids(),order)
   }
+})
+
+test('Multiple step types keep chronological thought context even with filters and new events', async t => {
+  const stamp=n=>new Date(1700000000000+1000*n).toISOString()
+  const trace={trace_id:'tr_multi',engine:'opencode',version:1,gaps:[],status:'finished',
+    started_at:stamp(0),ended_at:stamp(20)}
+  const page=await openViewer(t,trace)
+  const push=items=>page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
+  const item=(id,name,start,end,extra={})=>({trace_id:trace.trace_id,version:1,span_id:id,
+    parent_span_id:'root',name,status:'finished',started_at:stamp(start),ended_at:stamp(end),...extra})
+  await push([item('s','model_step',0,8,{reasoning_tokens:42}),
+    item('a','reasoning',1,2,{text:'SECRET',summary:'PRIVATE'}),
+    item('child','edit',3,4,{parent_span_id:'sub'}),
+    item('b','shell',4,7,{commands:{'npm test':'运行测试'}}),
+    item('c','model_wait',8,10),item('d','reasoning',10,12)])
+  const first=page.locator('[data-id=a] .thoughtNote')
+  await first.waitFor()
+  assert.equal(await first.textContent(),'随后运行测试 · 该步 42 Token')
+  assert.equal(await page.locator('[data-id=d] .thoughtIndex').textContent(),'#2')
+  assert.equal(await page.locator('[data-id=d] .thoughtNote').count(),0)
+  await page.setViewportSize({width:375,height:812})
+  await page.click('#kind')
+  await page.check('#kindMenu [value=thinking]')
+  await page.check('#kindMenu [value=output]')
+  await page.waitForSelector('#matches:text("2 / 5 条")')
+  assert.equal(await page.locator('#kind').textContent(),'已选 2 项')
+  const box=await page.locator('#kindMenu').boundingBox()
+  assert.ok(box.x>=0&&box.x+box.width<=375&&box.y>=0&&box.y+box.height<=812)
+  await push([item('e','output',13,18)])
+  await page.waitForSelector('#matches:text("3 / 6 条")')
+  assert.equal(await page.locator('.bar:disabled').count(),3)
+  assert.equal(await page.locator('[data-id=d] .thoughtNote').textContent(),'随后输出正文')
+  await page.keyboard.press('Escape')
+  await page.locator('#kindMenu').waitFor({state:'hidden'})
+  await page.fill('#query','运行测试')
+  await page.waitForSelector('#matches:text("1 / 6 条")')
+  await first.click()
+  await page.waitForSelector('.thoughtDetail:text("随后运行测试")')
+  await page.click('#kind')
+  await page.click('#allKinds')
+  await page.waitForSelector('#matches:text("2 / 6 条")')
+  await page.click('#reset')
+  await page.waitForSelector('#matches:text("6 条")')
+  assert.equal(await page.locator('#kindMenu input:checked').count(),0)
+  assert.equal(await page.locator('#kind').textContent(),'全部步骤')
+})
+
+test('Thought labels distinguish grouped, single and unidentified shell commands', async t => {
+  const stamp=n=>new Date(1700000000000+n*1000).toISOString()
+  const trace={trace_id:'tr_commands',engine:'opencode',version:1,status:'finished',gaps:[],
+    started_at:stamp(0),ended_at:stamp(12)}
+  const page=await openViewer(t,trace)
+  const groups=[{grep:'匹配文本',head:'查看文件开头'},{wc:'统计内容'},null]
+  const items=groups.flatMap((commands,i)=>{
+    const base={trace_id:trace.trace_id,parent_span_id:'root',version:1,status:'finished'}
+    return [
+      {...base,span_id:'r'+i,name:'reasoning',started_at:stamp(i*4),ended_at:stamp(i*4+1)},
+      {...base,span_id:'t'+i,name:'shell',started_at:stamp(i*4+2),ended_at:stamp(i*4+3),commands}
+    ]
+  })
+  await page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
+  await page.waitForSelector('.thoughtNote')
+  assert.deepEqual(await page.locator('.thoughtNote').allTextContents(),
+    ['随后运行 grep、head','随后统计内容','随后调用 Shell（命令名未采集）'])
+  await page.click('#kind')
+  await page.check('#kindMenu [value=thinking]')
+  await page.keyboard.press('Escape')
+  await page.fill('#query','head')
+  await page.waitForSelector('#matches:text("1 / 6 条")')
+  assert.equal(await page.locator('.row').getAttribute('data-id'),'r0')
 })
 
 test('Compact layout keeps long traces searchable beyond the visible page', async t => {
@@ -215,7 +436,7 @@ test('Compact layout keeps long traces searchable beyond the visible page', asyn
   assert.equal(await page.locator('#sidebar').isVisible(),false)
   await page.click('#tasks')
   await page.waitForSelector('#sidebar')
-  await page.click('#list button')
+  await page.click('#list .turn [data-trace]')
   await page.waitForSelector('#sidebar',{state:'hidden'})
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 })

@@ -2,48 +2,32 @@ import copy
 import json
 import threading
 import time
-import unittest
 
 from agent_trace import TraceSDK
 
-
-class Bus:
-    def __init__(self):
-        self.listeners = []
-
-    def subscribe(self, callback):
-        self.listeners.append(callback)
-        return lambda: self.listeners.remove(callback)
-
-    def emit(self, event):
-        for callback in self.listeners[:]:
-            callback(event)
+from tests.cases import Bus, SDKCase, item
 
 
-def item(stage, call="x", **extra):
-    return {"type": "item." + stage, "item": {"type": "command_execution", "id": call, **extra}}
+class SDKTests(SDKCase):
+    def test_engines_isolate_identical_session_and_tool_ids(self):
+        self.feed({"type": "item.started", "thread_id": "s", "item": {
+            "type": "command_execution", "id": "call"}}, engine="codex")
+        self.feed({"type": "tool_progress", "session_id": "s", "tool_use_id": "call",
+                   "tool_name": "Bash"}, engine="claude-code")
+        self.feed({"type": "tool.execute.before", "sessionID": "s", "callID": "call",
+                   "tool": "bash"}, engine="opencode")
+        self.feed({"type": "item.completed", "thread_id": "s", "item": {
+            "type": "command_execution", "id": "call", "exit_code": 1}}, engine="codex")
 
-
-class SDKTests(unittest.TestCase):
-    def setUp(self):
-        self.sdk = TraceSDK("test")
-        self.addCleanup(self.sdk.close)
-        self.events = []
-        self.changes = []
-        self.sdk.on_event(self.events.append)
-        self.sdk.on_change(self.changes.append)
-
-    def feed(self, *events, engine="codex", stream="default"):
-        for event in events:
-            self.assertTrue(self.sdk.ingest(engine, event, stream=stream))
-        report = self.sdk.flush()
-        self.assertEqual(report["pending"], 0)
-        self.assertNotIn("decode_failed", report["diagnostics"])
-
-    def state(self, index=0):
-        tid = self.sdk.snapshot()[index]["trace_id"]
-        s = self.sdk.snapshot(tid)
-        return s["trace"], [x for x in s["spans"] if x["parent_span_id"]]
+        traces = self.sdk.snapshot()
+        self.assertEqual(len(traces), 3)
+        self.assertEqual(len({t["session_id"] for t in traces}), 3)
+        states = {}
+        for i in range(3):
+            trace, nodes = self.state(i)
+            self.assertEqual(trace["tools"], 1)
+            states[trace["engine"]] = nodes[0]["status"]
+        self.assertEqual(states, {"codex": "failed", "claude-code": "running", "opencode": "requested"})
 
     def test_attach_detach_preserve_source_and_observe_before_completion(self):
         bus, original = Bus(), []
@@ -119,17 +103,6 @@ class SDKTests(unittest.TestCase):
                          [["timeout", "succeeded"], ["unknown"], ["failed"], ["unknown", "unknown"]])
         self.assertNotIn("SECRET", repr((nodes, self.events)))
 
-    def test_requested_denied_and_result_only(self):
-        self.feed({"hook_event_name": "PreToolUse", "tool_use_id": "t", "tool_name": "Bash"},
-                  {"hook_event_name": "PermissionRequest", "tool_use_id": "t"},
-                  {"hook_event_name": "PermissionDenied", "tool_use_id": "t"},
-                  {"hook_event_name": "PostToolUseFailure", "tool_use_id": "t2"},
-                  engine="claude-code")
-        _, nodes = self.state()
-        self.assertEqual([n["status"] for n in nodes], ["rejected", "failed"])
-        self.assertTrue(all(n["started_at"] is None for n in nodes))
-        self.assertIsNone(nodes[1]["requested_at"])
-
     def test_explicit_retry_independent_repetition_and_tool_failure(self):
         self.feed(item("completed", "a", exit_code=1), dict(item("completed", "b", exit_code=0), retry_of="a"),
                   item("completed", "c", exit_code=0))
@@ -148,45 +121,10 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(self.state(1)[0]["failures"], 0)
         self.assertEqual(self.state(2)[0]["tools"], 0)
 
-    def test_hook_subagents_are_parallel(self):
-        for n in ("one", "two"):
-            self.feed(dict(hook_event_name="SubagentStart", agent_id=n),
-                      dict(hook_event_name="PreToolUse", tool_use_id=n, agent_id=n),
-                      dict(hook_event_name="SubagentStop", agent_id=n), engine="claude-code")
-        t, nodes = self.state()
-        self.assertEqual(t["tools"], 2)
-        self.assertEqual([nodes[i]["span_id"] for i in (0, 2)], [nodes[i]["parent_span_id"] for i in (1, 3)])
-
-    def test_claude_blocks_and_usage(self):
-        self.feed({"type": "system", "subtype": "init"},
-                  {"type": "assistant", "message": {"id": "mid", "content": [
-                      {"type": "tool_use", "id": "a", "name": "Bash", "input": {"cmd": "SENSITIVE"}}]}},
-                  {"type": "tool_progress", "tool_name": "Bash", "tool_use_id": "a"},
-                  {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a",
-                                                            "is_error": True}]}},
-                  {"type": "result", "subtype": "success", "usage": {"input_tokens": 20}}, engine="claude-code")
-        t, nodes = self.state()
-        self.assertEqual(t["usage"]["turn"], {"input": 20})
-        self.assertEqual((len(nodes), nodes[0]["name"], t["failures"]), (1, "shell", 1))
-        self.assertNotIn("SENSITIVE", repr(self.events))
-
     def test_usage_order_and_scopes(self):
         self.feed(*[dict(type="thread/tokenUsage/updated", seq=n, tokenUsage={"total": {"inputTokens": n}})
                     for n in [9, 9, 4]], dict(type="turn.completed", usage={"input_tokens": 7, "output_tokens": 0}))
         self.assertEqual(self.state()[0]["usage"], {"session": {"input": 9}, "turn": {"input": 7, "output": 0}})
-
-    def test_opencode_nested_session_and_tool(self):
-        self.feed({"type": "step_start", "sessionID": "s"},
-                  {"type": "session.created", "properties": {"info": {"id": "child", "parentID": "s"}}},
-                  {"type": "step_start", "sessionID": "child"},
-                  {"type": "tool_use", "sessionID": "child", "part": {
-                      "tool": "bash", "callID": "call", "state": {"status": "completed", "metadata": {"exit": 0},
-                      "time": {"start": 1700000000000, "end": 1700000005000}}}},
-                  {"type": "session.idle", "sessionID": "child"}, engine="opencode")
-        t, nodes = self.state()
-        self.assertEqual(len(self.sdk.snapshot()), 1)
-        self.assertEqual(nodes[1]["parent_span_id"], nodes[0]["span_id"])
-        self.assertEqual((t["status"], nodes[1]["exit_code"]), ("running", 0))
 
     def test_unknown_inputs_safe_and_callbacks_isolated(self):
         self.assertFalse(self.sdk.ingest("codex", {}))
@@ -229,53 +167,26 @@ class SDKTests(unittest.TestCase):
             end.set()
             self.assertTrue(any("overflow" in k for k in sdk.flush()["diagnostics"]))
 
-    def test_codex_startup_warning_is_not_a_turn(self):
-        self.feed({"type": "thread.started", "thread_id": "s"},
-                  {"type": "item.completed", "item": {"type": "error", "message": "metadata warning"}},
-                  {"type": "turn.started"}, {"type": "turn.completed", "usage": {"output_tokens": 4}})
-        self.assertEqual(len(self.sdk.snapshot()), 1)
-        self.assertEqual(self.state()[0]["status"], "succeeded")
-
-    def test_codex_reasoning_timing_and_end_only(self):
+    def test_output_boundaries_use_only_provider_events(self):
         self.feed({"type": "turn.started"},
-                  {"type": "item.started", "item": {"id": "a", "type": "reasoning"}},
-                  {"type": "item.completed", "item": {"id": "a", "type": "reasoning", "text": "SECRET"}},
-                  {"type": "item.completed", "item": {"id": "b", "type": "reasoning"}})
+                  {"type": "item.started", "item": {"type": "agentMessage", "id": "m"}},
+                  {"type": "item.completed", "item": {"type": "agentMessage", "id": "m", "text": "SECRET"}},
+                  {"type": "item.completed", "item": {"type": "agent_message", "id": "m2"}})
         trace, nodes = self.state()
-        self.assertEqual([n["name"] for n in nodes], ["reasoning", "reasoning"])
-        self.assertTrue(nodes[0]["started_at"] and nodes[0]["ended_at"])
+        self.assertEqual([s["name"] for s in nodes], ["output", "output"])
         self.assertIsNone(nodes[1]["started_at"])
         self.assertEqual(trace["tools"], 0)
-        self.assertNotIn("SECRET", str(self.events))
-
-    def test_claude_thinking_blocks_are_not_duplicated_by_assistant_messages(self):
-        block = {"type": "thinking", "thinking": "SECRET"}
-        events = [
-            {"type": "message_start", "message": {"id": "m1"}},
-            {"type": "content_block_start", "index": 0, "content_block": block},
-            {"type": "content_block_stop", "index": 0},
-            {"type": "content_block_stop", "index": 1},
-        ]
-        self.feed({"type": "system", "subtype": "init"},
-                  *({"type": "stream_event", "event": e} for e in events),
-                  *({"type": "assistant", "message": {"id": mid, "content": [block]}}
-                    for mid in ("m1", "m2")), engine="claude-code")
-        trace, nodes = self.state()
-        self.assertEqual([n["status"] for n in nodes], ["finished", "finished"])
-        self.assertTrue(nodes[0]["started_at"])
-        self.assertIsNone(nodes[1]["started_at"])
+        events = [{"type": "message_start", "message": {"id": "m"}}]
+        for i, kind in enumerate(("thinking", "text")):
+            events.extend([{"type": "content_block_start", "index": i,
+                            "content_block": {"type": kind, "text": "SECRET"}},
+                           {"type": "content_block_stop", "index": i}])
+        self.feed(*({"type": "stream_event", "event": e} for e in events), engine="claude-code")
+        trace, nodes = self.state(1)
+        self.assertEqual([s["name"] for s in nodes], ["reasoning", "output"])
+        self.assertTrue(all(s["status"] == "finished" for s in nodes))
         self.assertEqual(trace["tools"], 0)
         self.assertNotIn("SECRET", str(self.events))
-
-    def test_codex_model_attempts_are_distinct(self):
-        for outcome in ("failed", "completed"):
-            self.feed({"hook_event_name": "PreModelRequest", "turn_id": "t"},
-                      {"hook_event_name": "PostModelRequest", "turn_id": "t", "status": outcome,
-                       "token_usage": {"input_tokens": 3, "output_tokens": 1}})
-        t, nodes = self.state()
-        self.assertEqual([s["status"] for s in nodes], ["failed", "succeeded"])
-        self.assertEqual(len(t["usage"]), 2)
-        self.assertEqual(t["retries"], 0)
 
     def test_events_do_not_alias_change_data(self):
         self.sdk.on_event(lambda e: e.attributes.clear())

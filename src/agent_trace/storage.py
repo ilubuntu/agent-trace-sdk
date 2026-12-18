@@ -9,7 +9,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .native import decode, digest
+from .engines import ENGINES
+from .facts import FactBuilder, digest
 from .state import Reducer
 
 
@@ -45,6 +46,7 @@ def initialize(path):
           CREATE TABLE IF NOT EXISTS traces(tid TEXT PRIMARY KEY, cursor INTEGER, data TEXT);
           CREATE TABLE IF NOT EXISTS spans(sid TEXT PRIMARY KEY, tid TEXT, data TEXT);
           CREATE INDEX IF NOT EXISTS byparent ON spans(tid);
+          CREATE TABLE IF NOT EXISTS deleted(tid TEXT PRIMARY KEY, at INTEGER NOT NULL);
         """)
 
 
@@ -77,9 +79,75 @@ def updates(db, after, tid=None):
     return db.execute("SELECT id,type,data FROM changes WHERE id>? ORDER BY id LIMIT 256", (after,)).fetchall()
 
 
-def materialize(db, reducer, facts):
+def delete_records(db, collection, key, expected):
+    """Delete only the exact set of versions the viewer confirmed."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if collection == "sessions":
+            rows = db.execute("SELECT data FROM traces WHERE json_extract(data,'$.session_id')=?", (key,))
+        elif collection == "traces":
+            rows = db.execute("SELECT data FROM traces WHERE tid=?", (key,))
+        else:
+            raise ValueError("unknown collection")
+        traces = [json.loads(data) for data, in rows]
+        if not traces:
+            return 404, {"error": "not_found"}
+        if any(t["status"] in ("running", "requested", "waiting") for t in traces):
+            return 409, {"error": "running"}
+        if {t["trace_id"]: t["version"] for t in traces} != expected:
+            return 409, {"error": "changed"}
+        # A journal batch can contain facts for different turns. Purge only
+        # matching entries, retaining the batch ID for crash-safe queue replay.
+        db.execute("CREATE TEMP TABLE removing(tid TEXT PRIMARY KEY)")
+        db.executemany("INSERT INTO removing VALUES(?)", [(tid,) for tid in expected])
+        batches = db.execute("""
+            SELECT id,data FROM facts WHERE EXISTS (
+              SELECT 1 FROM json_each(facts.data)
+              WHERE json_extract(value,'$._trace') IN (SELECT tid FROM removing)
+            )""").fetchall()
+        indexed = set()
+        for ordinal, data in batches:
+            keep = []
+            for fact in json.loads(data):
+                tid = fact.get("_trace")
+                if tid not in expected:
+                    keep.append(fact)
+                    continue
+                indexed.add(tid)
+                if fact["op"] == "begin":
+                    # Preserve only a hashed routing boundary. After a restart
+                    # a late, turn-less result must not fall into the prior turn.
+                    keep.append(dict(op="session", engine=fact["engine"], stream=fact["stream"],
+                                     session=fact["session"], removed=tid))
+            db.execute("UPDATE facts SET data=? WHERE id=?", (json.dumps(keep), ordinal))
+        if indexed != set(expected):
+            # Another, older SDK process may still own the receiver lock.
+            db.rollback()
+            return 409, {"error": "legacy_writer"}
+        for table in ("spans", "changes", "traces"):
+            db.execute(f"DELETE FROM {table} WHERE tid IN (SELECT tid FROM removing)")
+        db.execute("INSERT INTO deleted SELECT tid,? FROM removing", (int(time.time()),))
+        db.execute("DROP TABLE removing")
+        db.executemany("INSERT INTO changes(tid,type,data) VALUES(?,'trace.deleted',?)",
+                       [(tid, json.dumps({"trace_id": tid})) for tid in expected])
+    return 200, {"deleted": list(expected)}
+
+
+def materialize(db, reducer, ordinal, facts, *, publish=True):
+    journal = []
+    changed = False
     for fact in facts:
         _, changes = reducer.apply(fact)
+        tid = reducer.last_trace_id
+        if tid in reducer.deleted:
+            changed = True
+            continue
+        if fact.get("_trace") != tid:
+            fact["_trace"] = tid
+            changed = True
+        journal.append(fact)
+        if not publish:
+            continue
         for change in changes:
             payload = json.dumps(change.data, separators=(",", ":"))
             tid = change.data["trace_id"]
@@ -89,6 +157,8 @@ def materialize(db, reducer, facts):
             elif change.type == "span.upsert":
                 db.execute("INSERT INTO spans VALUES(?,?,?) ON CONFLICT(sid) DO UPDATE SET data=excluded.data",
                            (change.data["span_id"], tid, payload))
+    if changed:
+        db.execute("UPDATE facts SET data=? WHERE id=?", (json.dumps(journal, separators=(",", ":")), ordinal))
 
 
 class Receiver:
@@ -148,16 +218,19 @@ class Receiver:
                 cutoff = int(time.time()) - 7 * 86400
                 with db:
                     expired = db.execute("DELETE FROM facts WHERE at<?", (cutoff,)).rowcount
+                    db.execute("DELETE FROM deleted WHERE at<?", (cutoff,))
+                    state.forget({r[0] for r in db.execute("SELECT tid FROM deleted")})
                     if expired:
                         for table in ("changes", "traces", "spans"):
                             db.execute("DELETE FROM " + table)
-                    for row in db.execute("SELECT data FROM facts ORDER BY id"):
-                        facts = json.loads(row[0])
-                        if expired:
-                            materialize(db, state, facts)
-                        else:
-                            for fact in facts:
-                                state.apply(fact)
+                    # Also backfill per-fact ownership for pre-deletion databases.
+                    for ordinal, data in db.execute("SELECT id,data FROM facts ORDER BY id"):
+                        materialize(db, state, ordinal, json.loads(data), publish=bool(expired))
+                    if not expired:
+                        for tid, trace in state.traces.items():
+                            adapter = ENGINES.get(trace["engine"])
+                            if adapter and adapter.refresh_snapshots:
+                                adapter.refresh_snapshots(db, tid, trace, state.nodes[tid])
                 # Drain records already on disk before a one-shot tail takes its snapshot.
                 watermark = inbox.execute("SELECT max(id) FROM inbox").fetchone()[0]
                 while watermark and inbox.execute("SELECT 1 FROM inbox WHERE id<=? LIMIT 1",
@@ -181,8 +254,8 @@ class Receiver:
         marker = self.path / "loss"
         lost = inbox.execute("SELECT lost FROM stats").fetchone()[0]
         if lost or marker.exists():
-            fact = decode("codex", {"type": "gap"}, stream="receiver", channel="receiver")[0]
-            fact.update(engine="receiver", reason="transport_loss")
+            record = FactBuilder("receiver", {}, "receiver", "receiver")
+            fact = record.add("gap", reason="transport_loss")
             data = json.dumps([fact])
             with inbox:
                 inbox.execute("INSERT INTO inbox(data) VALUES(?)", (data,))
@@ -194,10 +267,14 @@ class Receiver:
         # The queue is acknowledged only after the durable commit. A crash in between
         # is harmless because the inbox ID is also the journal's primary key.
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            removed = {r[0] for r in db.execute("SELECT tid FROM deleted")} - state.deleted
+            if removed:
+                state.forget(removed)
             for ordinal, data in rows:
                 cur = db.execute("INSERT OR IGNORE INTO facts VALUES(?,?,?)", (ordinal, int(time.time()), data))
                 if cur.rowcount:
-                    materialize(db, state, json.loads(data))
+                    materialize(db, state, ordinal, json.loads(data))
         with inbox:
             inbox.execute("DELETE FROM inbox WHERE id<=?", (rows[-1][0],))
             inbox.execute("UPDATE stats SET size=max(0,size-?)", (sum(len(row[1]) for row in rows),))

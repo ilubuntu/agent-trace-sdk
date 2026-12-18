@@ -6,7 +6,9 @@ from copy import deepcopy
 from queue import Empty, Full, Queue
 from typing import Callable
 
-from .native import AGENTS, decode
+from .content import limits
+from .engines import AGENTS, ENGINES
+from .native import decode
 from .state import Change, Event, Reducer
 
 
@@ -44,9 +46,10 @@ class _Worker:
 
 
 class TraceSDK:
-    def __init__(self, project: str, capture: str = "metadata", *, capacity: int = 4096):
-        if not project or capture != "metadata" or capacity < 1:
-            raise ValueError("provide a project, positive capacity and metadata capture")
+    def __init__(self, project: str, capture: str = "metadata", *, capacity: int = 4096, content_limits: dict | None = None):
+        if not project or capture not in ("metadata", "content") or capacity < 1:
+            raise ValueError("provide a project, positive capacity and metadata or content capture")
+        self._policy = limits(content_limits) if capture == "content" else None
         self._state = Reducer(project)
         self._capacity = capacity
         self._lock = threading.RLock()
@@ -80,7 +83,7 @@ class TraceSDK:
     def ingest(self, agent: str, event: dict, *, stream: str = "default") -> bool:
         """Copy safe fields before returning. False indicates failure, not a business exception."""
         try:
-            batch = decode(agent, event, stream=stream)
+            batch = decode(agent, event, stream=stream, policy=self._policy)
             with self._lock:
                 if self._closed:
                     return False
@@ -177,14 +180,22 @@ class TraceSDK:
         with self._data_lock:
             return self._state.snapshot(trace_id)
 
+    def export(self, *, trace_id: str | None = None, session_id: str | None = None) -> dict:
+        """Export one turn or the retained turns of one session after flush()."""
+        from .export import document
+        if bool(trace_id) == bool(session_id):
+            raise ValueError("provide exactly one trace_id or session_id")
+        with self._data_lock:
+            snapshots = [self._state.snapshot(tid) for tid, t in self._state.traces.items()
+                         if tid == trace_id or t["session_id"] == session_id]
+        return document("trace" if trace_id else "session", snapshots)
+
     @staticmethod
     def capabilities() -> dict:
-        return {engine: {"capture": "metadata", "channel": entry,
-                         "loaded": "unverified", "tool_start": start,
-                         "usage": "when_provided", "subagents": "when_linked"}
-                for engine, entry, start in (("opencode", "plugin", "part_running"),
-                                             ("claude-code", "hook", "tool_progress_only"),
-                                             ("codex", "hook", "item_started_only"))}
+        return {name: {"capture": "metadata", "channel": adapter.channel,
+                       "loaded": "unverified", "tool_start": adapter.tool_start,
+                       "usage": "when_provided", "subagents": "when_linked"}
+                for name, adapter in ENGINES.items()}
 
     def flush(self, timeout_ms: int = 1000) -> dict:
         deadline = time.monotonic() + max(0, timeout_ms) / 1000

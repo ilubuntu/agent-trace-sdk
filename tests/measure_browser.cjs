@@ -26,7 +26,7 @@ async function main() {
       }
       new MutationObserver(() => {
         const batch = []
-        document.querySelectorAll('#list button').forEach(el => {
+        document.querySelectorAll('#list [data-trace]').forEach(el => {
           const { trace, updated, version } = el.dataset
           if (seen.get(trace) !== version) {
             batch.push(Date.parse(updated))
