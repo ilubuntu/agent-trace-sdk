@@ -49,9 +49,8 @@ def main(argv=None):
             if name != "doctor":
                 sub.add_argument("--dry-run", action="store_true")
         if name == "capture":
-            sub.add_argument("--mode", choices=("metadata", "content"))
-            for key in DEFAULTS:
-                sub.add_argument("--" + key, type=int)
+            for key, default in DEFAULTS.items():
+                sub.add_argument("--" + key, type=int, help=f"character limit 1..16000 (default: {default})")
         if name == "export":
             group = sub.add_mutually_exclusive_group(required=True)
             group.add_argument("--trace")
@@ -77,13 +76,9 @@ def main(argv=None):
         if args.action == "capture":
             policy = read_policy(path)
             changes = {k: getattr(args, k) for k in DEFAULTS if getattr(args, k) is not None}
-            if args.mode:
-                result = save_policy(path, args.mode, {**(policy or {}), **changes})
-            elif changes:
-                raise ValueError("specify --mode content to set lengths")
-            else:
-                result = dict(mode="content" if policy else "metadata", limits=policy or DEFAULTS)
-            print(json.dumps(result))
+            if changes:
+                policy = save_policy(path, {**policy, **changes})
+            print(json.dumps(dict(limits=policy)))
         elif args.action in ("init", "uninstall"):
             result = configure(project, args.agent, uninstall=args.action == "uninstall", dry_run=args.dry_run)
             print(json.dumps(result))

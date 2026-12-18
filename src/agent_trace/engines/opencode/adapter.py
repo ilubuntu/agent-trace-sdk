@@ -16,11 +16,10 @@ class OpenCode(Decoder):
         import json
         from pathlib import Path
         from ...commands import COMMANDS
-        from ...curlmeta import PUBLIC_HOSTS, SIGNAL
+        from ...curlmeta import SIGNAL
 
         template = Path(__file__).with_name("plugin.mjs").read_text()
-        for name, value in (("COMMANDS", list(COMMANDS)), ("PUBLIC_HOSTS", PUBLIC_HOSTS),
-                            ("SIGNAL", SIGNAL), ("RELAY", command)):
+        for name, value in (("COMMANDS", list(COMMANDS)), ("SIGNAL", SIGNAL), ("RELAY", command)):
             template = template.replace(f"__{name}__", json.dumps(value))
         return template
 
@@ -38,7 +37,7 @@ class OpenCode(Decoder):
             self.session = info.get("id") or self.session
             self.add("session", parent_session=ident(info.get("parentID")))
         elif t == "message.updated" and info.get("role") == "user":
-            self.add("begin", info.get("id"))
+            self.detail(self.add("begin", info.get("id")), task=info.get("prompt") or info.get("parts"))
         elif t == "session.idle" or t == "session.error":
             self.add("end", status="failed" if t == "session.error" else "finished")
         elif t == "model.wait" and raw.get("messageID"):
@@ -79,13 +78,21 @@ class OpenCode(Decoder):
                              status="running", at=wait_start)
                     self.add("span", part["messageID"], kind="model_wait", name="model_wait",
                              status="finished", at=props.get("time"))
-                self.add("span", part["messageID"], kind="model", name="model_step", status="running", at=props.get("time"))
+                model = self.add("span", part["messageID"], kind="model", name="model_step",
+                                 status="running", at=props.get("time"))
+                self.detail(model, model=part)
         elif t == "step_finish" or part.get("type") == "step-finish":
             if part.get("messageID"):
                 count = number(obj(part.get("tokens")).get("reasoning"))
-                self.add("span", part["messageID"], kind="model", name="model_step", status="finished", at=props.get("time"),
-                         reasoning_tokens=count if count is not None and count >= 0 else None)
-            self.usage(part.get("tokens"), "model", part.get("id"))
+                model = self.add("span", part["messageID"], kind="model", name="model_step",
+                                 status="finished", at=props.get("time"),
+                                 reasoning_tokens=count if count is not None and count >= 0 else None)
+                self.detail(model, model={**part, "finish_reason": part.get("reason")})
+            counts = self.usage(part.get("tokens"), "model", part.get("id"))
+            if part.get("messageID") and counts:
+                model["token_usage"] = dict(counts)
+                if model.get("reasoning_tokens") is not None:
+                    model["token_usage"]["reasoning"] = count
             if t == "step_finish" and part.get("reason") == "stop":
                 self.add("end", status="finished")
         elif t == "error":
@@ -93,3 +100,8 @@ class OpenCode(Decoder):
         elif t not in ("message.part.updated", "message.updated", "text",
                        "session.status", "message.part.delta", "session.updated"):
             self.add("gap", reason="unknown_event")
+        message = part.get("messageID") or raw.get("messageID")
+        if message:
+            for fact in self.out:
+                if fact["kind"] in ("output", "reasoning", "model_wait"):
+                    fact["step_id"] = ident(message)

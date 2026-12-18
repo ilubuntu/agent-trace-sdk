@@ -32,21 +32,6 @@ class Codex(Decoder):
     transcript_source = "codex_item"
 
     @staticmethod
-    def refresh_snapshots(db, tid, trace, nodes):
-        # An older viewer may have received new hook facts. Repair its cached
-        # snapshots on restart without replaying SSE notifications.
-        import json
-
-        if trace.get("end_reason"):
-            payload = json.dumps(trace, separators=(",", ":"))
-            db.execute("UPDATE traces SET data=? WHERE tid=? AND data<>?", (payload, tid, payload))
-        for sid, node in nodes.items():
-            if any(k in node for k in ("timing_source", "token_usage", "permission_at", "step_id", "incomplete")):
-                payload = json.dumps(node, separators=(",", ":"))
-                db.execute("UPDATE spans SET data=? WHERE sid=? AND tid=? AND data<>?",
-                           (payload, sid, tid, payload))
-
-    @staticmethod
     def accepts(directory, raw):
         return "cwd" not in raw or project_matches(directory, raw["cwd"])
 
@@ -65,10 +50,6 @@ class Codex(Decoder):
             import shlex
             command = shlex.join(command[:64])
         return command, None
-
-    def hook_response(self, response):
-        # A string alone cannot establish a command exit status.
-        return {"output": response} if isinstance(response, str) else obj(response)
 
     def decode_hook(self, raw: dict, t: str) -> None:
         if t == "SessionEnd":
@@ -101,7 +82,9 @@ class Codex(Decoder):
                 name = "reasoning" if label == "reasoning" else "output"
                 if start is not None:
                     self.add("span", key, kind=name, name=name, status="running", at=start)
-                self.add("span", key, kind=name, name=name, status="finished", at=end, visible=item)
+                fact = self.add("span", key, kind=name, name=name, status="finished", at=end, visible=item)
+                if name == "output" and item.get("phase") == "final_answer":
+                    self.detail(fact, answer=fact.get("public_summary"))
             elif label in TOOLS:
                 if start is not None:
                     self.tool(key, label, "running", at=start)
@@ -112,7 +95,7 @@ class Codex(Decoder):
             self.session = self.session or obj(raw.get("thread")).get("id")
             self.add("session")
         elif t == "turn.started":
-            self.add("begin")
+            self.detail(self.add("begin"), task=raw.get("prompt"))
         elif t in ("turn.completed", "turn.failed"):
             self.usage(raw.get("usage"))
             self.add("end", status="failed" if t == "turn.failed" else status_of(obj(raw.get("turn")), "succeeded"))
@@ -122,15 +105,19 @@ class Codex(Decoder):
             self.usage(data.get("last"), "model", raw.get("request_id"))
         elif t in ("item.started", "item.updated", "item.completed"):
             label = str(item.get("type", "")).lower()
-            if label in TOOLS:
+            if label in ("user_message", "usermessage") and t == "item.completed":
+                self.detail(self.add("active"), task=item.get("content") or item.get("text"))
+            elif label in TOOLS:
                 state = status_of(item) if t == "item.completed" else "running"
                 self.tool(item.get("id"), label, state, item)
             elif label == "reasoning" and t != "item.updated":
                 self.add("span", item.get("id"), kind="reasoning", name="reasoning",
                          status="finished" if t == "item.completed" else "running", visible=item)
             elif label in ("agent_message", "agentmessage") and t != "item.updated":
-                self.add("span", item.get("id"), kind="output", name="output",
-                         status="finished" if t == "item.completed" else "running", visible=item)
+                fact = self.add("span", item.get("id"), kind="output", name="output",
+                                status="finished" if t == "item.completed" else "running", visible=item)
+                if t == "item.completed" and item.get("phase") == "final_answer":
+                    self.detail(fact, answer=fact.get("public_summary"))
             elif label == "error":
                 # Codex can emit a model metadata warning before the first turn.
                 self.add("notice", reason="source_notice")

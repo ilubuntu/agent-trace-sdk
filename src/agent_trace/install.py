@@ -9,7 +9,6 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .content import read_policy
 from .engines import ENGINES
 from .storage import connect, initialize, storage_path
 
@@ -77,7 +76,7 @@ def configure(project: Path, agent: str, *, uninstall=False, dry_run=False) -> d
                str(directory), agent]
     meta = json.loads(manifest.read_text()) if manifest.exists() else None
     result = {"agent": agent, "file": CONFIG[agent], "dry_run": dry_run,
-              "capture": "content" if read_policy(directory) else "metadata", "events": HOOKS.get(agent, ["plugin"])}
+              "capture": "diagnostic", "events": HOOKS.get(agent, ["plugin"])}
     if meta:
         if not existing or not _owned(agent, text, meta):
             raise ValueError("managed configuration has changed; no files modified")

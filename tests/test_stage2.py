@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent_trace import TraceSDK
 from agent_trace.cli import main
-from agent_trace.content import excerpt, save_policy
+from agent_trace.content import excerpt
 from agent_trace.export import read_export
 from agent_trace.install import configure
 from agent_trace.storage import Receiver, connect, snapshot
@@ -18,7 +18,7 @@ from tests.demo import demo, seed
 
 
 class ExportTests(ProjectCase):
-    def test_all_engines_and_consent(self):
+    def test_all_engines_retain_original_arguments(self):
         cases = {
             "opencode": dict(type="tool.execute.before", callID="x", tool="bash",
                              args={"command": "npm run build --token PRIVATE_1"}),
@@ -27,26 +27,24 @@ class ExportTests(ProjectCase):
             "claude-code": dict(type="assistant", message={"content": [dict(type="tool_use", id="x",
                             name="Bash", input={"command": "npm run build --token PRIVATE_1"})]}),
         }
-        for mode in ("metadata", "content"):
-            with TraceSDK("demo", capture=mode) as sdk:
-                for engine, raw in cases.items():
-                    self.assertTrue(sdk.ingest(engine, raw))
-                sdk.flush()
-                self.assertEqual(len(sdk.snapshot()), 3)
-                for trace in sdk.snapshot():
-                    data = sdk.export(trace_id=trace["trace_id"])
-                    self.assertEqual(data["schema_version"], "1.0")
-                    self.assertEqual(data["turns"], sdk.export(session_id=trace["session_id"])["turns"])
-                    self.assertNotIn("PRIVATE_1", str(data))
-                    tool = next(x for x in data["turns"][0]["spans"] if x["kind"] == "tool")
-                    self.assertEqual("target" in tool, mode == "content")
-                    if mode == "content":
-                        self.assertIn("npm run build", tool["target"])
-                    self.assertEqual(data["turns"][0]["tools"], 1)
-                    self.assertIsNone(data["turns"][0]["duration_ms"])
+        with TraceSDK("demo") as sdk:
+            for engine, raw in cases.items():
+                self.assertTrue(sdk.ingest(engine, raw))
+            sdk.flush()
+            self.assertEqual(len(sdk.snapshot()), 3)
+            for trace in sdk.snapshot():
+                data = sdk.export(trace_id=trace["trace_id"])
+                self.assertEqual(data["schema_version"], "2.0")
+                self.assertEqual(data["turns"], sdk.export(session_id=trace["session_id"])["turns"])
+                self.assertIn("--token PRIVATE_1", str(data))
+                tool = next(x for x in data["turns"][0]["spans"] if x["kind"] == "tool")
+                self.assertIn("npm run build", tool["target"])
+                self.assertEqual(tool["input"]["command"], tool["target"])
+                self.assertEqual(data["turns"][0]["tools"], 1)
+                self.assertIsNone(data["turns"][0]["duration_ms"])
 
     def test_private_reasoning_is_not_a_summary(self):
-        with TraceSDK("demo", "content", content_limits={"reasoning": 4, "output": 6}) as sdk:
+        with TraceSDK("demo", content_limits={"reasoning": 4, "output": 6}) as sdk:
             sdk.ingest("codex", dict(type="item.completed", item=dict(id="i", type="reasoning",
                        text="HIDDEN", summary=[{"type": "summary_text", "text": "检查构建结果"}])))
             sdk.ingest("opencode", dict(type="reasoning", part={"type": "reasoning", "text": "HIDDEN"}))
@@ -60,14 +58,14 @@ class ExportTests(ProjectCase):
             self.assertNotIn("summary", serialized[1])
             self.assertIn("Hello…", serialized[2])
 
-    def test_redaction_precedes_truncation(self):
-        for value in ("--password PRIVATE", "Bearer PRIVATE", "API_KEY=PRIVATE",
-                      "https://foo:PRIVATE@localhost", "curl -H 'X-Key: PRIVATE'",
-                      "sk-PRIVATE123456789", '{"access_token":"PRIVATE"}'):
-            for n in (5, 12, 30, 100):
-                self.assertNotIn("PRIV", excerpt(value, n))
+    def test_plain_text_retains_paths_flags_urls_and_repeated_spaces(self):
+        path = "/Users/demo/projects/example/src/module/long-filename.py"
+        for value in (path, f"<path>{path}</path>", "pwd && ls -la", "curl https://example.com/a?x=1",
+                      "echo 'a  b'", "git log --oneline --max-count=5"):
+            self.assertEqual(excerpt(value, 1000), value)
+            self.assertEqual(excerpt(value, 5), value[:4] + "…")
         with self.assertRaises(ValueError):
-            TraceSDK("test", "content", content_limits={"reasoning": 0})
+            TraceSDK("test", content_limits={"reasoning": 0})
 
     def test_cli_export_and_file_safety(self):
         seed(self.path)
@@ -88,18 +86,19 @@ class ExportTests(ProjectCase):
             self.assertEqual(data["turns"][0]["usage"]["turn"]["input"], 0)
             self.assertEqual(data["turns"][1]["duration_ms"], 5330)
 
-    def test_readme_is_a_complete_export(self):
+    def test_documented_example_is_a_complete_export(self):
         # Project name participates in the deterministic session and span IDs.
         self.path = self.path.parent / "demo"
         seed(self.path)
-        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-        example = readme.split("### 完整导出示例", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn("](examples/trace.json)", (root / "README.md").read_text())
+        example = (root / "examples/trace.json").read_text()
         with Receiver(self.path), closing(connect(self.path)) as db:
             trace = snapshot(db)["traces"][0]
             self.assertEqual(json.loads(example), read_export(db, "trace", trace["trace_id"]))
 
     def test_retries_and_safe_failure_summary(self):
-        with TraceSDK("demo", "content") as sdk:
+        with TraceSDK("demo") as sdk:
             for attempt in (1, 2):
                 sdk.ingest("codex", dict(hook_event_name="PreModelRequest", request_id="req",
                                           attempt_number=attempt))
@@ -113,40 +112,42 @@ class ExportTests(ProjectCase):
             self.assertEqual(turn["retries"], 1)
             self.assertIn("timeout", turn["error"])
             self.assertIn("model offline", attempts[0]["error"])
-            self.assertNotIn("PRIVATE", str(turn))
+            self.assertIn("api_key=PRIVATE", turn["error"])
 
     def test_hook_config_and_queue(self):
         configure(self.project, "claude-code")
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(main(["capture", "--project", str(self.project), "--mode", "content",
-                                   "--command", "12"]), 0)
+            self.assertEqual(main(["capture", "--project", str(self.project), "--command", "12"]), 0)
         self.hook(dict(hook_event_name="PreToolUse", tool_name="Read", tool_use_id="x",
                        tool_input={"file_path": "src/example-file.py", "body": "PRIVATE"}))
         self.hook(dict(hook_event_name="PostToolUseFailure", tool_name="Read", tool_use_id="x",
-                       error="no file password=PRIVATE"))
+                       error="no file password=example"))
         with closing(connect(self.path, "queue.db")) as db:
             queued = str(db.execute("select data from inbox").fetchall())
             self.assertNotIn("PRIVATE", queued)
             self.assertIn("src/example", queued)
-            self.assertIn("no file", queued)
+            self.assertIn("no file password=example", queued)
 
     @unittest.skipUnless(shutil.which("node"), "node required")
     def test_opencode_plugin_content(self):
-        save_policy(self.path, "content", {})
         configure(self.project, "opencode")
         subprocess.run(["node", "--input-type=module", "-e", """
             import {AgentTrace} from './.opencode/plugins/agent-trace.js'
             const plugin = await AgentTrace()
             await plugin['tool.execute.before']({tool:'bash',callID:'test',sessionID:'s'},
-                {args:{command:'npm run build --token PRIVATE'}})
+                {args:{command:'npm run build --token example'}})
             await plugin.event({event:{type:'message.part.updated',properties:{
                 part:{type:'reasoning',sessionID:'s',id:'r',text:'PRIVATE',summary:'check build',time:{end:42}}}}})
+            await plugin.event({event:{type:'message.part.updated',properties:{
+                part:{type:'reasoning',sessionID:'s',id:'r2',time:{end:51},
+                  summary:[{type:'summary_text',text:'check tests'},{type:'other',text:'PRIVATE'}]}}}})
             await new Promise(resolve=>setTimeout(resolve,180))
         """], check=True, cwd=self.project, timeout=5)
         with closing(connect(self.path, "queue.db")) as db:
             queue = str(db.execute("select data from inbox").fetchall())
             self.assertIn("check build", queue)
-            self.assertIn("npm run build", queue)
+            self.assertIn("check tests", queue)
+            self.assertIn("npm run build --token example", queue)
             self.assertNotIn("PRIVATE", queue)
 
 

@@ -9,9 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from agent_trace.content import save_policy
 from agent_trace.relay import receive
-from agent_trace.storage import Receiver, connect, snapshot
+from agent_trace.storage import Receiver, connect, initialize, snapshot
 from agent_trace.web import Viewer
 
 REPORT = dict(cause="构建脚本调用 tsc 时未找到可执行文件，导致本次构建失败。",
@@ -34,16 +33,17 @@ class Model(BaseHTTPRequestHandler):
 
 
 def seed(path):
-    save_policy(path, "content", {})
+    initialize(path)
 
     def emit(turn, ms, **event):
         record = dict(thread_id="demo", turn_id=turn, timestamp=1797559200000 + ms, **event)
-        receive(str(path), "codex", json.dumps(record))
+        with patch("agent_trace.native.environment", return_value={"platform": "demo", "architecture": "test"}):
+            receive(str(path), "codex", json.dumps(record))
 
     emit("one", 0, type="turn.started")
     emit("one", 1250, type="turn.completed", usage={"input_tokens": 0})
-    emit("two", 5000, type="turn.started")
-    emit("two", 5050, hook_event_name="PreModelRequest", request_id="req")
+    emit("two", 5000, type="turn.started", prompt="运行构建，检查 TypeScript 依赖是否正常。")
+    emit("two", 5050, hook_event_name="PreModelRequest", request_id="req", model="demo-model", temperature=0.2)
     emit("two", 5350, type="item.started", item={"id": "r", "type": "reasoning"})
     emit("two", 6770, type="item.completed", item={"id": "r", "type": "reasoning",
          "summary": [{"type": "summary_text", "text": "检查构建脚本和 TypeScript 依赖"}], "text": "PRIVATE_THOUGHT"})
@@ -55,7 +55,7 @@ def seed(path):
          "stderr": "sh: tsc: command not found", "exit_code": 127})
     emit("two", 9860, type="item.started", item={"id": "out", "type": "agent_message"})
     emit("two", 10280, type="item.completed", item={"id": "out", "type": "agent_message",
-         "text": "构建失败。请检查本地的 TypeScript 依赖。"})
+         "phase": "final_answer", "text": "构建失败。请检查本地的 TypeScript 依赖。"})
     emit("two", 10330, type="turn.failed")
 
 

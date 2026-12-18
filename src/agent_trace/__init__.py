@@ -1,4 +1,4 @@
-"""Passive tracing with metadata-only capture by default."""
+"""Passive tracing with bounded diagnostic capture."""
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:

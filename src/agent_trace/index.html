@@ -75,10 +75,9 @@ code,time{font-family:ui-monospace,monospace}
 #overlap{color:#895408}
 .legend [class]::before{content:"";border-radius:50%;width:8px;height:8px;background:var(--ink)}
 .thinking{--ink:#8760c9}.tool{--ink:#148577}.error{--ink:#d8503d}.other{--ink:#dce5ea}
-.model_wait,.model{--ink:#427bcc}.output{--ink:#0b9fbd}.tool_gap{--ink:#e7a13d}
+.model_wait,.model{--ink:#427bcc}.output{--ink:#0b9fbd}
 .legend .model_wait b,.legend .model b,#rows .model_wait b{color:#305fa7}
 .legend .output b,#rows .output b{color:#057789}
-.legend .tool_gap b,#rows .tool_gap b{color:#97600b}
 #thoughtInfo{margin-left:auto}
 .track{flex:1;position:relative;background:#e7edf1;border-radius:4px;height:14px;isolation:isolate}
 .bar.dimmed{opacity:.16;pointer-events:none;z-index:-1}
@@ -106,43 +105,95 @@ code,time{font-family:ui-monospace,monospace}
 #matches{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .action{font-size:12px;color:var(--sea);padding:5px;border-radius:4px}
 .action:hover,#sort:hover{background:#eaf7f3;color:var(--sea)}
-#sort{justify-self:end;padding:4px 6px;margin-right:20px;border-radius:4px}
+#sort{justify-self:end;padding:4px 6px;margin-right:8px;border-radius:4px}
 #sort[aria-pressed=true]{color:var(--sea);font-weight:600}
+#flow{position:relative;display:flex;flex:1;min-height:0;isolation:isolate}
+#timeline{container-type:inline-size;flex:1;min-width:0;overflow:auto}
 #timeline .row{scroll-margin-top:32px}
-#timeline{container-type:inline-size;flex:1;overflow:auto;min-height:110px}
-.line{display:grid;grid-template-columns:minmax(150px,1fr) 105px 32px 105px minmax(104px,.38fr) minmax(145px,.54fr) 12px;align-items:center;width:100%;padding:0 16px;white-space:nowrap}
+.line{display:grid;grid-template-columns:44px 58px minmax(0,1.45fr) minmax(0,1fr) 91px 116px;align-items:center;width:100%;padding:0 14px;white-space:nowrap}
 .fields{position:sticky;top:0;z-index:1;background:#f6f9fa;color:var(--dim);font-size:12px;height:32px;border-bottom:1px solid var(--line)}
-.row{height:39px;border-bottom:1px solid #edf1f2;font-size:13px}
-.row[aria-expanded=true]{background:#edf8f6}
-.row::after{content:"";width:6px;height:6px;border:solid #82969e;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
-.row[aria-expanded=true]::after{transform:rotate(135deg)}
-.step,.outcome{display:flex;align-items:center;gap:9px}
-.step{min-width:0;padding-left:calc(var(--depth) * 12px);padding-right:8px}
-.step b{font-weight:550;overflow:hidden;text-overflow:ellipsis}
-.step.thinking b{flex:none}
-.step.model b{flex:none}
-@container(min-width:711px){.step.thinking{gap:5px;padding-right:4px}}
-.thoughtNote{font-size:12px;color:var(--dim);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.row{min-height:39px;padding-block:6px;border-bottom:1px solid #edf1f2;font-size:13px}
+.row:hover{background:#f5faf9}
+@container(min-width:601px){
+  .row.wideText .step{grid-column:span 2}
+  .row.wideText .resultText{display:none}
+}
+.row[aria-expanded=true]{background:#e9f6f3;box-shadow:inset 3px 0 var(--sea)}
+.round{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+.role{padding:3px 6px;border-radius:5px;font-size:11px;font-weight:600;justify-self:start;background:#edf1f5;color:#455a66;white-space:nowrap}
+.role.tool{background:#fff1dc;color:#94500b}.role.thinking{background:#f0eafa;color:#68409f}
+.role.output{background:#dff6f3;color:#00695b}.role.user,.role.model{background:#e6f0ff;color:#285fa6}
+.role.model_wait{background:#edf2f5;color:#456270}
+.step,.outcome{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.step{padding-right:12px;padding-left:calc(min(3,max(0,var(--depth) - 1)) * 9px)}
+.step b{font-weight:550;flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis}
+.step b:only-child{max-width:100%}
+.step small{color:var(--sea);font-weight:500;flex:none}
+.resultText,.thoughtNote,.command,.step .snippet{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:#516975}
+.resultText{padding-right:6px}
+.failure{color:#ad3827}
+.summarySource{flex:none;font-size:11px;border-radius:4px;padding:2px 5px;color:#426070;background:#edf3f6}
+.summarySource.provider{color:#68409f;background:#f0eafa}
 .thoughtIndex{color:#7451a7;font-size:12px}
-.thoughtDetail{font-size:13px;padding:10px 16px;background:#f5f2fb;color:#604099}
-.step.child::before{content:"";width:10px;height:10px;border:solid #afc1c8;border-width:0 0 1.5px 1.5px;border-bottom-left-radius:4px;margin-top:-6px;flex:none}
-.step small{color:var(--sea);font-weight:500}
-.step.has-command b,.step.has-command small{flex:none}
-.command{overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
-.command code{color:var(--sea);font-weight:500}
-.row time,.row .duration,.outcome code{font:13px ui-monospace,monospace;color:#334e5a}
-.ms{color:var(--dim)}.arrow{color:#90a6af}
-.duration{text-align:right;padding-right:32px}
-.row .duration{font-weight:500}
-.outcome code{font-size:12px;color:var(--dim)}
-.outcome .failed+code:not(.shell){color:#a73521}
-.outcome .shell{color:var(--dim);font-size:11px}
+.thoughtDetail{font-size:13px;padding:10px;background:#f5f2fb;color:#604099}
+.command code,.step code.snippet{color:var(--sea)}
+.timesCell{display:none}
+.times .line{grid-template-columns:44px 58px minmax(0,1.45fr) minmax(0,1fr) 98px 84px 108px}
+.times .timesCell{display:grid;gap:2px}.times time{font-size:11px}
+.ms{color:var(--dim)}
+.duration{text-align:right;padding-right:16px}
+.row .duration{font:12px ui-monospace,monospace;color:#334e5a}
+.outcome code{font-size:11px;color:var(--dim)}.outcome .failed+code:not(.shell){color:#a73521}
 .outcome .tag{overflow:hidden;text-overflow:ellipsis}
+.wrap .row{align-items:start;padding-block:10px}
+.wrap .step{align-items:start}
+.wrap .row :is(.snippet,.thoughtNote,.resultText,.command){white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.toggle{display:flex;align-items:center;gap:5px;font-size:12px;color:#48616d;cursor:pointer}
+.toggle input{margin:0;accent-color:var(--sea)}
+#modelStat{display:block;margin-top:3px;max-width:33cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modelStat:empty{display:none}
+#inspector{display:flex;flex-direction:column;width:clamp(296px,30cqw,440px);border-left:1px solid var(--line);background:#fff;min-height:0;z-index:2}
+.stepHeader{display:flex;align-items:center;gap:8px;padding:10px 14px 6px}
+#stepTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+#stepNumber{white-space:nowrap}
+#closeStep{margin-left:auto;color:var(--dim);font-size:20px}
+#stepTabs{display:flex;gap:6px;padding:0 10px;border-bottom:1px solid var(--line)}
+#stepTabs button{font-size:13px;padding:8px 7px;color:#526874;border-bottom:2px solid transparent}
+#stepTabs [aria-pressed=true]{font-weight:600;color:var(--sea);border-color:var(--sea)}
+#detailBody{padding:14px;overflow:auto;overscroll-behavior:contain;flex:1;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#detailBody pre{padding:10px;margin:4px 0 12px;border-radius:6px;user-select:text}
+#detailBody .infoField{display:grid;grid-template-columns:74px minmax(0,1fr);margin-bottom:9px}
+#detailBody .infoField div{white-space:pre-wrap}
+#inspectTool{padding:8px;margin:10px 14px;color:white;background:var(--sea);text-align:center}
+@container(max-width:850px){
+  #inspector{position:absolute;inset:0 0 0 auto;width:min(380px,100%);box-shadow:-5px 0 18px #102e3614}
+}
+@container(max-width:790px){
+  .line,.times .line{padding-inline:10px;grid-template-columns:48px minmax(0,1.45fr) minmax(0,1fr) 80px 98px}
+  .times .line{grid-template-columns:48px minmax(0,1.45fr) minmax(0,1fr) 92px 74px 85px}
+  .round{display:none}.outcome{gap:4px}.outcome .shell{display:none}
+  .step{gap:5px;padding-right:7px}.step b{font-size:12px}.command .purpose{display:none}
+  .duration{padding-right:10px}
+}
+@container(max-width:600px){
+  .line,.times .line{padding-inline:8px;grid-template-columns:45px minmax(0,1fr) 65px 62px}
+  .line.fields .resultText,.times .fields .timesCell,.outcome code{display:none}
+  .row .resultText:not(:empty),.times .row .timesCell{grid-column:2/-1;grid-row:2;margin-top:4px}
+  .row .resultText:empty{display:none}
+  .times .row .timesCell{grid-row:3;display:flex;gap:12px}
+  .duration{padding-right:6px}#sort{margin:0}
+  .step{padding-left:0;gap:4px}
+  .step b,.role,.outcome .tag,.row .duration{font-size:11px}
+  .role,.outcome .tag{padding:3px 4px}
+  .step .snippet,.thoughtNote,.command code,.resultText{font-size:11px}
+  .step .summarySource{padding:1px 3px;font-size:10px}
+  .step .thoughtIndex{display:none}
+  .toggle{font-size:11px;gap:3px}
+}
 .calls{padding:8px 20px;background:#f6faf9;border-bottom:1px solid var(--line)}
 .calls div{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:6px 0;font-size:13px}
 .calls div+div{border-top:1px solid #e5eded}
 .calls code{overflow-wrap:anywhere}
-@container(max-width:920px){.step.has-curl b{display:none}}
 @container(max-width:760px){
   .top{flex-direction:column;align-items:stretch;padding:9px 12px;gap:8px}
   .identity{display:flex;align-items:center;justify-content:space-between}
@@ -151,17 +202,6 @@ code,time{font-family:ui-monospace,monospace}
   .numbers b{font-size:15px}
   .filters,.heading,#overview{padding-inline:12px}
   .filters{gap:6px}
-}
-@container(max-width:710px){
-  .line{grid-template-columns:minmax(110px,1fr) 89px 20px 89px 85px 119px 9px;padding:0 11px}
-  .row time,.row .duration,.outcome code{font-size:12px}
-  .duration{padding-right:16px}#sort{margin-right:6px}.step{padding-left:calc(min(var(--depth),2) * 5px)}
-  .step,.outcome{gap:5px}
-  .has-command b{display:none}
-  .step.thinking,.step.model{display:grid;grid-template-columns:auto 1fr;gap:0 4px}
-  .step.thinking::before,.step.model::before{display:none}
-  .thoughtNote{grid-column:1/-1;font-size:11px}
-  .outcome .shell{display:none}
 }
 @container(max-width:550px){
   .identity h1{font-size:15px}.identity .flex{gap:6px}
@@ -175,20 +215,8 @@ code,time{font-family:ui-monospace,monospace}
   .legend{column-gap:10px}.legend small{font-size:11px;gap:4px}
   .filters{gap:5px}.search{flex-basis:100%;max-width:none}
   .filters select,#kind{font-size:12px;padding-inline:5px;width:88px;min-width:0}
-  .thoughtNote{font-size:10px}
-  .line{grid-template-columns:minmax(62px,1fr) 55px 12px 55px 58px 79px;min-width:331px;padding:0 5px;font-size:11px}
-  .row{height:39px}.row time,.row .duration{font-size:11px}
-  .row::after,.ms,.step.child::before{display:none}
-  .duration{padding-right:8px}#sort{margin:0}.step{padding:0;gap:2px}
-  .step b{font-size:12px}.step small,.outcome code{font-size:10px}
-  .step b:not(:only-child){font-size:11px}.step small{flex:none;font-size:9px}
-  .command code{font-size:11px}.command .purpose{display:none}
-  .outcome .tag{font-size:11px;padding:3px 4px}
-}
-@container(max-width:330px){
-  .line{grid-template-columns:minmax(60px,1fr) 55px 55px 55px 65px;min-width:0}
-  .line>:nth-child(3),.outcome code,#recent{display:none}
-  .duration{padding-right:4px}
+  #modelStat{display:none}
+  .filters .search{flex-basis:55%;max-width:none}
 }
 .empty{padding:50px 22px;text-align:center;color:var(--dim);line-height:2}
 pre{background:#f4f7f8;padding:16px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
@@ -228,20 +256,15 @@ dialog .response.error{color:#b23c27}
 #report h3{font-size:13px;color:var(--sea);margin:13px 0 2px}
 #report p{margin:0;white-space:pre-wrap}
 #report .verdict{padding:12px;background:#eef8f6;border-radius:7px}
-.excerpt{padding:10px 16px;background:#f6faf9;overflow-wrap:anywhere;line-height:1.7;font-size:13px}
-.excerpt button{float:right;margin:0 0 5px 10px;background:white}
-.excerpt div{white-space:pre-wrap}.excerpt .failure{color:#a73821}
-.excerpt:after{content:"";display:block;clear:both}
-.step .snippet{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sea);font-size:12px}
 @container(max-width:590px){#recent{display:none}#exportButton{margin-left:auto}.heading .control{padding:4px 6px}.heading{gap:5px}}
 @media(max-width:480px){header{gap:7px}header .logo{font-size:13px}header svg,#net{display:none}#settingsButton{margin-left:auto}#tasks{margin-left:0}dialog button{padding:7px 9px}}
 @media(min-width:881px) and (max-height:760px){
   .heading{padding-top:5px}.heading .control{padding-block:2px}
-  .filters{padding-block:6px}.row{height:37px}
+  .filters{padding-block:6px}.row{min-height:37px}
 }
 </style>
 <header><span class="logo"><svg width="25" height="25" viewBox="0 0 26 26"><path fill="none" stroke="#58e4ba" stroke-width="2.8" d="M1 14h5l4-10 6 18 4-11 2 3h4"/></svg>Agent Trace</span>
-<small>本机采集 · __CAPTURE__</small>
+<small>本机采集 · 未脱敏</small>
 <button id="settingsButton">模型设置</button>
 <button id="tasks" aria-controls="sidebar" aria-expanded="false">切换会话 ▾</button>
 <span class="off" id="net">正在连接</span></header>
@@ -251,7 +274,7 @@ dialog .response.error{color:#b23c27}
 <article id="empty" class="empty">正在等待本项目的事件<br>请在原终端照常使用已接入的 Agent。</article>
 <article id="detail" hidden>
 <div class="top">
-  <div class="identity"><div class="flex"><h1 id="title"></h1><span id="status"></span></div><code id="trace"></code></div>
+  <div class="identity"><div class="flex"><h1 id="title"></h1><span id="status"></span></div><code id="trace"></code><small id="modelStat"></small></div>
   <div id="numbers" class="numbers"></div>
 </div>
 <p id="gaps"></p>
@@ -263,7 +286,6 @@ dialog .response.error{color:#b23c27}
     <small class="model" hidden title="请求前后 Hook 的整体耗时，可能与思考、输出和工具执行重叠">模型请求 <b id="modelTime"></b></small>
     <small class="thinking">思考 <b id="thinkingTime"></b></small>
     <small class="tool" title="含失败工具，同一时刻并行的工具只计一次">工具 <b id="toolTime"></b></small>
-    <small class="tool_gap" hidden title="同一模型步骤中相邻工具之间的空档，原因未知">工具间隔 <b id="tool_gapTime"></b></small>
     <small class="output" hidden title="助手正文从开始到结束的时间">正文输出 <b id="outputTime"></b></small>
     <small id="overlap" hidden></small>
     <small class="error">失败</small><small class="other" title="未被有起止时间的事件覆盖，不能直接归因于网络或模型">其他 <b id="otherTime"></b></small>
@@ -273,7 +295,7 @@ dialog .response.error{color:#b23c27}
 <div class="filters" role="search" aria-label="筛选执行明细">
   <label class="search">
     <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/></svg>
-    <input id="query" type="search" autocomplete="off" spellcheck="false" aria-label="搜索步骤、命令或用途" placeholder="搜索步骤、命令或用途">
+    <input id="query" type="search" autocomplete="off" spellcheck="false" aria-label="搜索内容、命令或结果" placeholder="搜索内容、命令或结果">
   </label>
   <button id="kind" popovertarget="kindMenu" aria-controls="kindMenu">全部步骤</button>
   <div id="kindMenu" popover role="group" aria-label="步骤类型">
@@ -282,10 +304,10 @@ dialog .response.error{color:#b23c27}
     <label><input type="checkbox" value="thinking">模型思考</label>
     <label title="包含执行命令和其他工具"><input type="checkbox" value="tool">工具调用</label>
     <label><input type="checkbox" value="shell">执行命令</label>
-    <label><input type="checkbox" value="tool_gap">工具间隔</label>
     <label><input type="checkbox" value="output">正文输出</label>
     <label><input type="checkbox" value="model">模型请求</label>
     <label><input type="checkbox" value="agent">Agent</label>
+    <label><input type="checkbox" value="user">用户任务</label>
   </div>
   <select id="outcome" aria-label="执行状态">
     <option value="">全部状态</option><option value="failed">失败</option><option value="retry">重试</option>
@@ -293,18 +315,28 @@ dialog .response.error{color:#b23c27}
     <option value="requested">已请求</option><option value="waiting">等待授权</option><option value="cancelled">已取消</option>
     <option value="rejected">已拒绝</option><option value="unknown">未知</option>
   </select>
+  <label class="toggle"><input type="checkbox" id="wrap">自动换行</label>
+  <label class="toggle"><input type="checkbox" id="showTimes">起止时间</label>
   <button id="reset" class="action" hidden>重置</button>
   <small id="matches" aria-live="polite"></small>
 </div>
+<div id="flow">
 <div id="timeline">
-<div class="line fields"><span>步骤 / 命令</span><span>开始执行</span><span></span><span>执行结束</span><button id="sort" aria-pressed="false" title="按耗时从长到短排序">耗时 ↕</button><span>状态 / 退出码</span></div>
+<div class="line fields"><span class="round">请求</span><span>角色</span><span>步骤 / 内容</span><span class="resultText">结果</span><span class="timesCell">开始 / 结束</span><button id="sort" aria-pressed="false" title="按耗时从长到短排序">耗时 ↕</button><span>状态</span></div>
 <div id="rows"></div>
+</div>
+<div id="inspector" role="region" aria-label="步骤详情" hidden>
+  <div class="stepHeader"><span id="stepRole" class="role"></span><strong id="stepTitle"></strong><small id="stepNumber"></small><button id="closeStep" aria-label="关闭步骤详情">×</button></div>
+  <div id="stepTabs" aria-label="详情内容"><button data-tab="overview">概述</button><button data-tab="params">参数</button><button data-tab="result">结果</button><button data-tab="timing">计时</button><button data-tab="record">JSON</button></div>
+  <div id="detailBody"></div>
+  <button class="inspect" id="inspectTool">分析此调用</button>
+</div>
 </div>
 </article>
 </section></main>
 <dialog id="exportDialog" aria-labelledby="exportHeading">
-  <button class="close" aria-label="关闭">×</button><h2 id="exportHeading">导出 JSON</h2>
-  <p class="intro">包含所选范围内的全部已记录步骤，不受页面筛选影响。文件可能包含内容摘要，请妥善保管。</p>
+  <button class="close" aria-label="关闭">×</button><h2 id="exportHeading">导出 JSON · Trace 2.0</h2>
+  <p class="intro">包含所选范围内的全部已记录步骤，不受页面筛选影响。文件包含未脱敏的内容，可能含密钥或私有代码，请妥善保管。</p>
   <a id="downloadTrace"><b>↓</b>本轮交互<code></code></a>
   <a id="downloadSession"><b>↓</b>整个会话<code></code></a>
 </dialog>
@@ -323,10 +355,11 @@ dialog .response.error{color:#b23c27}
   <button class="close" aria-label="关闭">×</button><h2 id="analysisHeading">AI 诊断</h2>
   <div class="tabs"><button id="scopeTool">工具调用</button><button id="scopeTrace">本轮交互</button><button id="scopeSession">整个会话</button></div>
   <p id="destination"></p>
+  <p class="intro" id="toolContext" hidden>包含本轮任务、采集环境、关联模型步骤、前后各两次工具调用及重试记录。请检查命令和输出是否含敏感信息。</p>
   <p class="response" id="analysisMessage" role="status"></p>
   <pre id="previewData" tabindex="0" hidden></pre>
   <div id="report" hidden></div>
-  <p class="intro" id="warning">请核对将要发送的轨迹。自动脱敏可能遗漏敏感信息，如有疑虑请关闭窗口。</p>
+  <p class="intro" id="warning">将按预览内容原样发送给配置的模型。请检查命令、输出和任务中的凭据或私有信息。</p>
   <div class="flex"><button id="goSettings">模型设置</button><button id="previewAgain">重新预览</button><button id="confirmAnalysis" class="primary" disabled>确认发送并分析</button></div>
 </dialog>
 <dialog id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
@@ -339,7 +372,7 @@ dialog .response.error{color:#b23c27}
 <script nonce="__NONCE__">
 const $=id=>document.getElementById(id), api='/v1/projects/__PROJECT__/'
 const labels={succeeded:'成功',failed:'失败',running:'运行中',requested:'已请求',waiting:'等待授权',cancelled:'已取消',rejected:'已拒绝',finished:'已结束',unknown:'未知'}
-const names={agent:'主 Agent',subagent:'子 Agent',model:'模型请求',model_wait:'等待模型响应',output:'正文输出',tool_gap:'工具间隔',reasoning:'模型思考',shell:'执行命令',read:'读取文件',write:'写入文件',search:'搜索',edit:'编辑文件',delegate:'委派任务',fetch:'网页请求',plan:'任务计划',tool:'工具调用'}
+const names={agent:'主 Agent',subagent:'子 Agent',model:'模型请求',model_wait:'等待模型响应',output:'正文输出',reasoning:'模型思考',shell:'执行命令',read:'读取文件',write:'写入文件',search:'搜索',edit:'编辑文件',delegate:'委派任务',fetch:'网页请求',plan:'任务计划',tool:'工具调用'}
 const traces=new Map(), nodes=new Map()
 names.permission='请求授权'
 names.mcp='MCP 工具'
@@ -482,51 +515,14 @@ function requestDetails(x){
   return details
 }
 function category(x){
+  if(x.name==='user')return 'user'
   if(x.name==='reasoning')return 'thinking'
-  if(['model_wait','output','tool_gap'].includes(x.name))return x.name
+  if(['model_wait','output'].includes(x.name))return x.name
   if(x.kind==='model'||x.name==='model')return 'model'
   return x.name==='agent'||x.name==='subagent'?'agent':'tool'
 }
 function at(x){return x.started_at||x.requested_at||x.ended_at||''}
 function byTime(a,b){return (at(a)||'~').localeCompare(at(b)||'~')}
-// A gap is derived from two tool boundaries, never from an assumed model call.
-// Older OpenCode records lack step_id but can have an enclosing step interval.
-function withToolGaps(all){
-  const rows=[],steps=new Map()
-  let previous=null,occupiedUntil=''
-  for(const x of all){
-    if(x.name==='model_step'){
-      steps.set(x.parent_span_id,x)
-      continue
-    }
-    const kind=category(x)
-    if(kind==='tool'&&x.started_at){
-      const step=steps.get(x.parent_span_id)
-      const enclosing=step?.started_at&&step.started_at<=x.started_at&&x.ended_at&&step.ended_at>=x.ended_at
-      const key=x.step_id||(enclosing?step.span_id:null)
-      if(key&&previous?.key===key&&previous.node.parent_span_id===x.parent_span_id){
-        const before=previous.node
-        if(before.ended_at<x.started_at&&before.ended_at>=occupiedUntil){
-          rows.push({name:'tool_gap',kind:'tool_gap',derived:true,status:'finished',trace_id:x.trace_id,
-            span_id:'gap_'+before.span_id+'_'+x.span_id,parent_span_id:x.parent_span_id,
-            started_at:before.ended_at,ended_at:x.started_at})
-        }
-        // A shorter parallel call cannot move the end of the group backwards.
-        if(x.ended_at&&x.ended_at<=before.ended_at){rows.push(x);continue}
-      }
-      previous=key&&x.ended_at?{key,node:x}:null
-    }else{
-      previous=null
-    }
-    // Earlier parallel work can still cover the space between two later tools.
-    if(kind!=='agent'&&x.started_at){
-      const end=x.ended_at||(x.status==='running'?'~':'')
-      if(end>occupiedUntil)occupiedUntil=end
-    }
-    rows.push(x)
-  }
-  return rows
-}
 function actionLabel(x){
   if(x.name==='output')return '输出正文'
   const commands=Object.entries(x.commands||{})
@@ -549,13 +545,13 @@ function thoughtNotes(all){
       const step=steps.get(parent)
       const enclosed=step?.started_at&&step.ended_at&&x.started_at&&x.ended_at&&
         x.started_at>=step.started_at&&x.ended_at<=step.ended_at
-      const note={order:notes.size+1,end:x.ended_at,until:enclosed?step.ended_at:null,
+      const note={order:notes.size+1,linked:!!x.model_span_id,end:x.ended_at,until:enclosed?step.ended_at:null,
         tokens:enclosed?step.reasoning_tokens:null,actions:[]}
       notes.set(x.span_id,note)
       pending.set(parent,note)
     }else if(kind==='tool'||kind==='output'){
       const note=pending.get(parent)
-      if(!note?.end||!x.started_at||x.started_at<note.end||(note.until&&x.started_at>note.until))continue
+      if(!note?.end||note.linked||x.model_span_id||!x.started_at||x.started_at<note.end||(note.until&&x.started_at>note.until))continue
       note.actions.push((x.retry_of?'再':'')+actionLabel(x))
       if(kind==='output')pending.delete(parent)
     }
@@ -609,7 +605,8 @@ function resetFilters(){
 function searchText(x,t){
   const {state,label}=outcome(x,t)
   const requests=(x.curl_requests||[]).flatMap(r=>[r.target,routes[r.route],requestLabel(r)])
-  return [names[x.name],x.name,x.public_summary,x.tool_name,x.target,x.error,labels[state],label,x.retry_of?'重试':'',notes.get(x.span_id)?.title,
+  return [roles[category(x)],names[x.name],x.name,summaryLabel(x),rowContent(x,t),rowResult(x,t),x.error_type,
+    ...Object.values(x.input||{}),...Object.values(x.output||{}),modelFor(x)?.model_info?.model,x.tool_name,x.target,x.error,labels[state],label,x.retry_of?'重试':'',notes.get(x.span_id)?.title,
     requestsById.get(x.span_id),x.permission_at?'请求授权':'',
     ...Object.entries(x.commands||{}).flat(),...requests].join(' ').toLowerCase()
 }
@@ -681,7 +678,7 @@ function overview(t,spans,tick=false){
   const track=box.querySelector('.track'),bars=[]
   // Intervals arrive sorted by start. Count each category, the union and
   // the union of cross-category overlaps (even with three active categories).
-  const used={tool:0,thinking:0,model_wait:0,output:0,tool_gap:0,model:0}
+  const used={tool:0,thinking:0,model_wait:0,output:0,model:0}
   const kinds=Object.keys(used),until={},present=new Set(),measured=new Set()
   let covered=0,overlap=0,coveredEnd=begin,overlapEnd=begin
   for(const x of spans){
@@ -721,7 +718,7 @@ function overview(t,spans,tick=false){
     bar.classList.toggle('picked',selected===x.span_id)
     bar.style.left='min('+offset+'%, 100% - '+(point?10:4)+'px)'
     bar.style.width=point?'10px':'max(4px,'+size+'%)'
-    bar.title=[names[x.name]||x.name,x.public_summary||x.target||notes.get(x.span_id)?.title,requestsById.get(x.span_id),...Object.keys(x.commands||{}),when(at(x)),
+    bar.title=[names[x.name]||x.name,x.public_summary||x.activity_summary||x.target||notes.get(x.span_id)?.title,requestsById.get(x.span_id),...Object.keys(x.commands||{}),when(at(x)),
       x.status==='running'&&!live?'未收到结束事件':labels[x.status],point?'':elapsed(x)].filter(Boolean).join(' · ')
     bar.setAttribute('aria-label',bar.title)
     bar.onclick=selectBar
@@ -769,7 +766,7 @@ function askRemove(turns,session){
       const data=await response.json()
       if(response.ok){forget(data.deleted);dialog.close()}
       else if([404,409].includes(response.status)){
-        const errors={running:'仍有交互在运行，请结束后再删除。',legacy_writer:'请重启旧版 live 和 tail 后再删除。'}
+        const errors={running:'仍有交互在运行，请结束后再删除。',missing_journal:'记录不完整，已取消删除。'}
         $('removeError').textContent=errors[data.error]||'记录已变化，请关闭后重新确认。'
         return
       }else throw new Error()
@@ -847,6 +844,161 @@ function renderSessions(){
   }
   $('list').replaceChildren(...cards)
 }
+const roles={agent:'Agent',user:'用户',model_wait:'等待',model:'模型',thinking:'思考',output:'助手',tool:'工具'}
+let rounds=new Map(),inspected,detailTab='overview'
+function modelFor(x){
+  return x.kind==='model'||x.name==='model'?x:nodes.get(x.model_span_id||x.step_id)
+}
+function summaryLabel(x){
+  if(category(x)!=='thinking')return ''
+  return x.public_summary?'公开摘要':x.activity_summary?'步骤摘要':''
+}
+function rowContent(x,t){
+  if(x.name==='agent')return [t.engine,t.environment?.platform,t.environment?.architecture].filter(Boolean).join(' · ')
+  if(x.public_summary||x.activity_summary)return x.public_summary||x.activity_summary
+  if(x.kind==='tool')return x.target||x.input?.command||x.input?.path||x.input?.query||x.input?.pattern||
+    (x.input?JSON.stringify(x.input):'')
+  return category(x)==='model'||category(x)==='model_wait'?modelFor(x)?.model_info?.model:x.target
+}
+function rowResult(x,t){
+  if(x.name==='agent')return t.error||[t.tools!=null?t.tools+' 次工具调用':'',t.failures?t.failures+' 次失败':''].filter(Boolean).join(' · ')
+  const o=x.output
+  if(x.status==='failed'||x.status==='rejected')return x.error||o?.stderr||o?.result||x.error_type
+  if(x.kind==='model')return x.model_info?.finish_reason||x.error
+  return o?.stdout||o?.result||o?.stderr||x.error||x.changes?.map(f=>f.path).join('、')
+}
+function detailRows(all,t){
+  const result=all.filter(x=>x.name!=='model_step')
+  // Task and final answer live on the turn. Render them without inventing span timings.
+  if(t.task)result.splice(result[0]?.name==='agent'?1:0,0,
+    {name:'user',kind:'user',span_id:'task_'+t.trace_id,public_summary:t.task,turnField:'task'})
+  if(t.final_answer&&!all.some(x=>x.name==='output'&&x.public_summary===t.final_answer))
+    result.push({name:'output',kind:'output',span_id:'answer_'+t.trace_id,public_summary:t.final_answer,turnField:'final_answer'})
+  return result
+}
+function titleOf(x){
+  if(x.kind==='tool'&&x.tool_name)return x.tool_name==='command_execution'?'Shell':x.tool_name
+  if(x.name==='user')return '任务'
+  if(x.turnField==='final_answer')return '最终回答'
+  return names[x.name]||x.name
+}
+function displayTime(s){
+  if(!s)return '—'
+  return instant(s).textContent
+}
+function closeStep(){
+  selected=null
+  schedule()
+}
+$('closeStep').onclick=closeStep
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!document.querySelector('dialog[open],:popover-open')&&selected)closeStep()
+})
+$('wrap').onchange=()=>$('timeline').classList.toggle('wrap',$('wrap').checked)
+$('showTimes').onchange=()=>$('timeline').classList.toggle('times',$('showTimes').checked)
+function showDetail(x,t){
+  const pane=$('inspector'),body=$('detailBody')
+  pane.hidden=!x
+  if(!x){inspected=null;body.replaceChildren();return}
+  const changed=inspected!==x.span_id
+  if(changed){inspected=x.span_id;detailTab='overview'}
+  const kind=category(x),model=modelFor(x),number=rounds.get(model?.span_id)
+  $('stepTitle').textContent=titleOf(x)
+  $('stepRole').className='role '+kind
+  $('stepRole').textContent=roles[kind]
+  $('stepNumber').textContent=number?'请求 #'+number:''
+  $('inspectTool').hidden=x.kind!=='tool'
+  $('inspectTool').onclick=()=>diagnose(x.span_id)
+  function update(){
+    for(const button of $('stepTabs').children){
+      button.setAttribute('aria-pressed',String(button.dataset.tab===detailTab))
+      button.onclick=()=>{detailTab=button.dataset.tab;body.scrollTop=0;update()}
+    }
+    const parts=[]
+    function field(label,value,cls=''){
+      if(value==null||value==='')return
+      const item=el('div','','infoField '+cls)
+      item.append(el('small',label),el('div',String(value)))
+      parts.push(item)
+    }
+    function block(label,value,cls=''){
+      if(value==null)return
+      parts.push(el('small',label),el('pre',typeof value==='string'?value:JSON.stringify(value,null,2),cls))
+    }
+    const {label}=outcome(x,t),out=x.output||{}
+    if(detailTab==='overview'){
+      if(!x.turnField)field('状态',label)
+      if(x.kind==='tool')field('工具',x.tool_name||x.name)
+      field('模型',model?.model_info?.model)
+      field('提供方',model?.model_info?.provider)
+      if(x.link_source==='request_sequence')field('关联依据','按同一 Agent 的请求顺序')
+      field('耗时',x.started_at?elapsed(x):null,'stepElapsed')
+      field('退出码',x.exit_code)
+      field('错误分类',x.error_type,'failure')
+      const error=x.error||out.stderr
+      if(error)block('错误信息',error,'failure')
+      if(x.retry_of)field('重试自',x.retry_of)
+      field('重试原因',x.retry_reason)
+      if(x.name==='agent'){
+        block('任务',t.task)
+        block('最终回答',t.final_answer)
+        block('采集环境',t.environment)
+      }else if(kind==='thinking'){
+        if(x.activity_summary&&!x.public_summary)block('步骤摘要 · 根据本步执行记录整理',x.activity_summary)
+        else block('公开摘要',x.public_summary||'来源未提供公开摘要')
+        const note=notes.get(x.span_id)
+        if(!summaryLabel(x)&&note?.text)parts.push(el('div',note.title+'（根据执行记录整理）','thoughtDetail'))
+      }else if(x.public_summary)block(roles[kind]+'内容',x.public_summary)
+      if(x.kind==='tool'){
+        block('命令或目标',x.target||x.input?.command||x.input?.path)
+        if(!error)block('结果摘要',rowResult(x,t)?.slice(0,500))
+      }
+      if(x.curl_requests?.length)parts.push(requestDetails(x))
+      if(model?.token_usage)block('模型用量 · Token',model.token_usage)
+      if(!x.turnField)field('步骤 ID',x.span_id)
+    }else if(detailTab==='params'){
+      if(kind==='user'||x.name==='agent')block('用户任务',t.task)
+      block('工具参数',x.input)
+      if(!x.input&&x.target)block('目标',x.target)
+      block('模型参数',model?.model_info)
+      if(x.name==='agent')block('采集环境',t.environment)
+    }else if(detailTab==='result'){
+      field('退出码',x.exit_code)
+      field('错误分类',x.error_type,'failure')
+      block('标准输出',out.stdout)
+      block('标准错误',out.stderr,'failure')
+      block('工具结果',out.result)
+      if(x.error!==out.stderr&&x.error!==out.result)block('错误信息',x.error,'failure')
+      if(out.truncated)parts.push(el('small','输出已截断'))
+      block('文件变更',x.changes)
+      if(x.name==='agent')block('最终回答',t.final_answer)
+      if(kind==='thinking')block(summaryLabel(x)||'公开摘要',x.public_summary||x.activity_summary)
+      else if(kind!=='user')block('助手正文',x.public_summary)
+      block('Token 用量',x.token_usage)
+      if(x.curl_requests?.length)parts.push(requestDetails(x))
+    }else if(detailTab==='timing'){
+      for(const [key,label] of [['requested_at','发起请求'],['permission_at','请求授权'],['started_at','开始执行'],['ended_at','执行结束']]){
+        if(x[key])field(label,displayTime(x[key]))
+      }
+      if(x.started_at)field('执行耗时',elapsed(x),'stepElapsed')
+      if(x.requested_at&&x.ended_at&&!x.started_at){
+        field('请求到回调',duration(Date.parse(x.ended_at)-Date.parse(x.requested_at)))
+        parts.push(el('small','可能包含授权等待，未收到执行起点。'))
+      }
+      field('计时来源',x.timing_source)
+      for(const [k,title] of [['time_to_first_token_ms','首 Token'],['time_to_first_chunk_ms','首个响应块']]){
+        if(model?.model_info?.[k]!=null)field(title,duration(model.model_info[k]))
+      }
+    }else{
+      block('本机轨迹记录',x.turnField?{[x.turnField]:x.public_summary}:x)
+    }
+    if(!parts.length)parts.push(el('p','此步骤未提供相关数据','empty'))
+    const top=body.scrollTop
+    body.replaceChildren(...parts)
+    body.scrollTop=changed?0:top
+  }
+  update()
+}
 function render(){
   renderSessions()
   const t=traces.get(current)
@@ -870,7 +1022,14 @@ function render(){
   const tokens=tokenStat('',t.usage,'reasoning')[1]??all.reduce((sum,x)=>sum+(x.reasoning_tokens||0),0)
   requestsById=requestNotes(all)
   notes=thoughtNotes(all)
-  ordered=withToolGaps(all)
+  const models=all.filter(x=>x.kind==='model'||x.name==='model'||x.name==='model_step')
+  rounds=new Map(models.map((x,i)=>[x.span_id,i+1]))
+  const modelNames=[...new Set(models.map(x=>x.model_info?.model).filter(Boolean))]
+  const ttft=models.map(x=>x.model_info?.time_to_first_token_ms).filter(Number.isFinite)
+  $('modelStat').textContent=[...modelNames,models.length?models.length+' 个模型步骤':'',
+    ttft.length?'平均 TTFT '+duration(Math.round(ttft.reduce((a,b)=>a+b,0)/ttft.length)):''].filter(Boolean).join(' · ')
+  $('modelStat').title=$('modelStat').textContent
+  ordered=detailRows(all,t)
   const spans=visibleSteps(ordered,t)
   const cached=tokenStat('',t.usage,'cached')[1]
   $('thoughtInfo').textContent=[cached?'缓存 '+cached+' Token':'',tokens?'思考 '+tokens+' Token':'',
@@ -898,9 +1057,10 @@ function render(){
     const row=el('button','','line row')
     row.dataset.id=x.span_id
     row.setAttribute('aria-expanded',String(selected===x.span_id))
+    row.setAttribute('aria-controls','inspector')
     const step=el('span','',(depth?'step child ':'step ')+category(x))
     step.style.setProperty('--depth',depth)
-    step.append(el('b',names[x.name]||x.name))
+    step.append(el('b',titleOf(x)))
     const note=notes.get(x.span_id)
     const request=requestsById.get(x.span_id)
     if(request){
@@ -910,18 +1070,19 @@ function render(){
     if(note){
       step.title=note.title
       step.append(el('span','#'+note.order,'thoughtIndex'))
-      if(note.text&&!x.public_summary)step.append(el('span',note.text,'thoughtNote'))
+      if(summaryLabel(x))step.append(el('span',summaryLabel(x),'summarySource '+(x.public_summary?'provider':'activity')))
+      else if(note.text)step.append(el('span',note.text,'thoughtNote'))
     }
-    const snippet=x.public_summary||x.target||x.tool_name
+    const snippet=rowContent(x,t)
     if(snippet){
-      step.title=snippet
+      step.title=summaryLabel(x)?summaryLabel(x)+' · '+snippet:snippet
       step.append(el(x.target?'code':'span',snippet,'snippet'))
     }
     if(x.retry_of)step.append(el('small','重试'))
     if(x.permission_at)step.append(el('small','请求授权'))
     const result=el('span','','outcome')
     const {state,label}=outcome(x,t)
-    result.append(el('span',label,'tag '+state))
+    if(!x.turnField)result.append(el('span',label,'tag '+state))
     if(x.commands?.curl&&!x.target)requestSummary(step,result,x)
     else if(x.commands&&!x.target){
       const commands=Object.entries(x.commands)
@@ -936,32 +1097,21 @@ function render(){
     if((!x.commands?.curl||x.target)&&x.exit_code!=null)result.append(el('code','exit '+x.exit_code))
     const start=instant(x.started_at)
     if(!x.started_at&&x.requested_at)start.title='请求时间 '+when(x.requested_at)
-    row.append(step,start,el('span',x.started_at?'→':'','arrow'),instant(x.ended_at),el('span',incomplete?'—':elapsed(x),'duration'),result)
+    const kind=category(x),round=rounds.get(modelFor(x)?.span_id)
+    const badge=el('span',roles[kind],'role '+kind)
+    const num=el('span',round?'#'+round:'','round')
+    if(round)num.title='第 '+round+' 个模型步骤'
+    const times=el('span','','timesCell')
+    times.append(start,instant(x.ended_at))
+    const answer=rowResult(x,t)||''
+    if(!answer&&kind!=='tool')row.classList.add('wideText')
+    const preview=el('span',answer,'resultText'+(state==='failed'?' failure':''))
+    preview.title=answer
+    row.append(num,badge,step,preview,times,el('span',x.turnField?'':incomplete?'—':elapsed(x),'duration'),result)
     row.onclick=()=>{selected=selected===x.span_id?null:x.span_id;schedule()}
     rows.push(row)
-    if(selected===x.span_id){
-      if(x.kind==='tool'||x.kind==='reasoning'||x.kind==='output'||x.error){
-        const detail=el('div','','excerpt')
-        if(x.kind==='tool'){
-          const analyze=el('button','分析此调用','inspect')
-          analyze.onclick=()=>diagnose(x.span_id)
-          detail.append(analyze,el('div','工具 · '+(x.tool_name||x.name)),el('div','命令或目标 · '+(x.target||'未提供')))
-        }else if(x.kind==='reasoning'||x.kind==='output'){
-          detail.append(el('div',(x.kind==='reasoning'?'公开摘要':'正文摘要')+' · '+(x.public_summary||'未提供')))
-        }
-        if(x.error||x.status==='failed')detail.append(el('div','错误 · '+(x.error||'未提供'),'failure'))
-        rows.push(detail)
-      }
-      if(note?.text&&!x.public_summary)rows.push(el('div',note.title+'（根据执行记录整理）','thoughtDetail'))
-      if(request)rows.push(el('div',request+'（用量单位为 Token）','calls'))
-      if(x.requested_at&&x.ended_at&&!x.started_at&&t.engine==='codex'){
-        const ms=Date.parse(x.ended_at)-Date.parse(x.requested_at)
-        rows.push(el('div','工具请求到回调 '+duration(ms)+'，可能包含授权等待。未收到实际执行起点。','calls'))
-      }
-      if(x.curl_requests?.length)rows.push(requestDetails(x))
-      rows.push(el('pre',JSON.stringify(x,null,2)))
-    }
   }
+  showDetail(spans[index],t)
   if(last<spans.length)pageLink('↓ 后面还有 '+(spans.length-last)+' 条',page+(newestFirst?-1:1))
   $('rows').replaceChildren(...rows)
 }
@@ -1067,6 +1217,7 @@ const tabs={trace:'scopeTrace',session:'scopeSession',tool:'scopeTool'}
 async function preview(which){
   const rev=++revision
   scope=which
+  $('toolContext').hidden=which!=='tool'
   confirmation=null
   for(const [k,id] of Object.entries(tabs)){
     $(id).hidden=!targets[k]
@@ -1136,7 +1287,13 @@ setInterval(()=>{
   overview(t,ordered,true)
   document.querySelectorAll('.row').forEach(row=>{
     const x=nodes.get(row.dataset.id)
-    if(x?.status==='running')row.querySelector('.duration').textContent=elapsed(x)
+    if(x?.status==='running'){
+      row.querySelector('.duration').textContent=elapsed(x)
+      if(selected===x.span_id){
+        const time=$('detailBody').querySelector('.stepElapsed div')
+        if(time)time.textContent=elapsed(x)
+      }
+    }
   })
 },500)
 openStream()

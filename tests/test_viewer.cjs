@@ -132,7 +132,9 @@ test('Timeline updates one row per call and keeps retries and missing starts dis
   await page.setViewportSize({ width: 375, height: 800 })
   assert.equal(await page.locator('#timeline').evaluate(el => el.scrollWidth > el.clientWidth), false)
   await row.click()
-  await page.waitForSelector('#rows pre')
+  await page.waitForSelector('#inspector')
+  await page.click('#stepTabs [data-tab=record]')
+  await page.waitForSelector('#detailBody pre')
 })
 
 test('One track links thinking and overlapping tools, without duplicate model steps', async t => {
@@ -178,7 +180,7 @@ test('One track links thinking and overlapping tools, without duplicate model st
   assert.equal(await page.locator('#toolTime').textContent(),'5.00 s · 50.0%')
 })
 
-test('Wait, output, observed tool gaps and remainder share one wall clock', async t => {
+test('Time between tools is counted in the remainder without extra steps', async t => {
   const stamp=n=>new Date(1700000000000+1000*n).toISOString()
   const trace={trace_id:'tr_clock',engine:'opencode',version:1,gaps:[],status:'finished',
     started_at:stamp(0),ended_at:stamp(20)}
@@ -193,16 +195,14 @@ test('Wait, output, observed tool gaps and remainder share one wall clock', asyn
     new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
   await page.waitForSelector('#overview .bar.output')
   for(const [key,value] of Object.entries({model_wait:'3.00 s · 15.0%',thinking:'2.00 s · 10.0%',
-    tool:'7.00 s · 35.0%',tool_gap:'2.00 s · 10.0%',output:'3.00 s · 15.0%',other:'3.00 s · 15.0%'})){
+    tool:'7.00 s · 35.0%',output:'3.00 s · 15.0%',other:'5.00 s · 25.0%'})){
     assert.equal(await page.locator('#'+key+'Time').textContent(),value)
   }
-  assert.equal(await page.locator('.bar.tool_gap').count(),1)
-  await page.click('.bar.tool_gap')
-  await page.waitForSelector('.row[aria-expanded=true] .tool_gap')
+  assert.equal(await page.locator('.bar.tool_gap,#tool_gapTime,#kindMenu [value=tool_gap]').count(),0)
   await page.click('#kind')
   await page.check('#kindMenu [value=output]')
   await page.keyboard.press('Escape')
-  await page.waitForSelector('#matches:text("1 / 8 条")')
+  await page.waitForSelector('#matches:text("1 / 7 条")')
   assert.equal(await page.locator('#toolTime').textContent(),'7.00 s · 35.0%')
   await page.setViewportSize({width:375,height:810})
   assert.equal(await page.locator('#overview').evaluate(el=>el.scrollWidth>el.clientWidth),false)
@@ -249,26 +249,27 @@ test('Session closure stops the clock without implying a successful result', asy
   assert.equal(await page.locator('.row .duration').textContent(),'—')
 })
 
-test('Legacy gaps need one enclosing step and no parallel work in the gap', async t => {
+test('Parallel work remains covered without synthetic tool gaps', async t => {
   const stamp=n=>new Date(1700000000000+1000*n).toISOString()
-  const trace={trace_id:'tr_legacy',engine:'opencode',version:1,gaps:[],status:'finished',
+  const trace={trace_id:'tr_gaps',engine:'opencode',version:1,gaps:[],status:'finished',
     started_at:stamp(0),ended_at:stamp(20)}
   const page=await openViewer(t,trace)
   const items=[
     ['model_step',0,6],['read',1,2],['shell',4,5],
     ['model_step',6,16],['reasoning',7,13],['output',8,11],['read',9,10],['shell',12,14],
     ['read',15,17],['shell',18,19],['output',null,20]
-  ].map(([name,start,end],i)=>({trace_id:trace.trace_id,version:1,span_id:'legacy'+i,
+  ].map(([name,start,end],i)=>({trace_id:trace.trace_id,version:1,span_id:'gap'+i,
+    step_id:i<3?'first':i<8?'second':null,
     status:'finished',name,started_at:start===null?null:stamp(start),ended_at:stamp(end)}))
   await page.evaluate(items=>items.forEach(x=>window.stream.dispatchEvent(
     new MessageEvent('span.upsert',{data:JSON.stringify(x)}))),items)
-  await page.waitForSelector('#overview .bar.tool_gap')
-  assert.equal(await page.locator('.bar.tool_gap').count(),1)
-  assert.equal(await page.locator('#tool_gapTime').textContent(),'2.00 s · 10.0%')
+  await page.waitForSelector('#overview .bar.output')
+  assert.equal(await page.locator('.row').count(),items.length-2)
+  assert.doesNotMatch(await page.innerText('#timeline'),/工具间隔/)
   assert.equal(await page.locator('#model_waitTime').isVisible(),false)
   assert.equal(await page.locator('#outputTime').textContent(),'3.00 s · 15.0%')
   assert.equal(await page.locator('#overlap').textContent(),'其中重叠 4.00 s')
-  assert.equal(await page.locator('#otherTime').textContent(),'6.00 s · 30.0%')
+  assert.equal(await page.locator('#otherTime').textContent(),'8.00 s · 40.0%')
 })
 
 test('Live thinking stays on one bar, then stops on its reported end', async t => {
@@ -472,4 +473,47 @@ test('A curl result stays distinct from the shell exit code', async t => {
   assert.equal(await page.locator('.row').getAttribute('data-id'),'a')
   await page.setViewportSize({ width: 375, height: 800 })
   assert.equal(await page.locator('#timeline').evaluate(el => el.scrollWidth > el.clientWidth), false)
+})
+
+test('File targets and markup in tool results remain literal text', async t => {
+  const trace={trace_id:'tr_paths',engine:'opencode',version:1,gaps:[],status:'finished'}
+  const page=await openViewer(t,trace)
+  const target='/Users/demo/project/src/agent_trace/engines/opencode/adapter.py'
+  const result='<path>'+target+'</path>\n<code>example</code>'
+  const tool={trace_id:trace.trace_id,version:1,span_id:'read-file',name:'read',kind:'tool',
+    tool_name:'Read',status:'succeeded',target,input:{path:target},output:{result}}
+  await page.evaluate(x=>window.stream.dispatchEvent(new MessageEvent('span.upsert',{data:JSON.stringify(x)})),tool)
+  await page.click('[data-id=read-file]')
+  await page.waitForSelector('#detailBody pre')
+  const values=await page.locator('#detailBody pre').allTextContents()
+  assert.deepEqual(values,[target,result])
+  assert.equal(await page.locator('#detailBody pre :is(path,code)').count(),0)
+  await page.click('#stepTabs [data-tab=result]')
+  assert.equal(await page.locator('#detailBody pre').textContent(),result)
+})
+
+test('Thinking rows label and search local activity, then switch to a provider summary', async t => {
+  const started_at='2026-01-01T00:00:00Z', ended_at='2026-01-01T00:00:01Z'
+  const trace={trace_id:'tr_summary',engine:'opencode',version:1,gaps:[],status:'finished',started_at,ended_at}
+  const page=await openViewer(t,trace)
+  const row={trace_id:trace.trace_id,span_id:'r',kind:'reasoning',name:'reasoning',model_span_id:'m',
+    status:'finished',started_at,ended_at}
+  const push=extra=>page.evaluate(data=>window.stream.dispatchEvent(
+    new MessageEvent('span.upsert',{data:JSON.stringify(data)})),{...row,...extra})
+  await push({version:1,summary_source:'activity',activity_summary:'运行 npm test 失败'})
+  await page.waitForSelector('.summarySource:text("步骤摘要")')
+  await page.fill('#query','not-a-match')
+  await page.waitForSelector('[data-id=r]',{state:'detached'})
+  await page.fill('#query','npm test')
+  await page.waitForSelector('[data-id=r]')
+  await page.fill('#query','')
+  await page.click('[data-id=r]')
+  await page.waitForSelector('#inspector :text("根据本步执行记录整理")')
+  await page.click('[data-tab=result]')
+  await page.waitForSelector('#inspector :text("运行 npm test 失败")')
+  await push({version:2,summary_source:'provider',public_summary:'检查构建脚本'})
+  await page.waitForSelector('.summarySource:text("公开摘要")')
+  await page.waitForSelector('#inspector :text("检查构建脚本")')
+  assert.doesNotMatch(await page.locator('#inspector').innerText(),/npm test/)
+  assert.equal(await page.locator('[data-id=r]').count(),1)
 })

@@ -46,10 +46,10 @@ class _Worker:
 
 
 class TraceSDK:
-    def __init__(self, project: str, capture: str = "metadata", *, capacity: int = 4096, content_limits: dict | None = None):
-        if not project or capture not in ("metadata", "content") or capacity < 1:
-            raise ValueError("provide a project, positive capacity and metadata or content capture")
-        self._policy = limits(content_limits) if capture == "content" else None
+    def __init__(self, project: str, *, capacity: int = 4096, content_limits: dict | None = None):
+        if not project or capacity < 1:
+            raise ValueError("provide a project and positive capacity")
+        self._policy = limits(content_limits)
         self._state = Reducer(project)
         self._capacity = capacity
         self._lock = threading.RLock()
@@ -192,7 +192,7 @@ class TraceSDK:
 
     @staticmethod
     def capabilities() -> dict:
-        return {name: {"capture": "metadata", "channel": adapter.channel,
+        return {name: {"capture": "diagnostic", "channel": adapter.channel,
                        "loaded": "unverified", "tool_start": adapter.tool_start,
                        "usage": "when_provided", "subagents": "when_linked"}
                 for name, adapter in ENGINES.items()}

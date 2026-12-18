@@ -1,5 +1,6 @@
 """Claude Code hooks, message content blocks and streaming events."""
-from ...facts import number, obj, status_of
+from ...diagnostic import text
+from ...facts import ident, number, obj, status_of
 from ..base import COMMON_HOOKS, Decoder
 from .blocks import MessageBlocks
 
@@ -19,24 +20,35 @@ class ClaudeCode(Decoder):
             self.add("begin")
         elif t in ("assistant", "user"):
             blocks = msg.get("content")
+            mid = msg.get("id") if t == "assistant" else None
+            if t == "user" and text(blocks):
+                self.detail(self.add("active"), task=blocks)
             for index, block in enumerate(blocks if isinstance(blocks, list) else []):
                 block = obj(block)
                 if block.get("type") == "tool_use":
-                    self.tool(block.get("id"), block.get("name"), "requested", inputs=block.get("input"))
+                    self.tool(block.get("id"), block.get("name"), "requested", inputs=block.get("input"), step_id=mid)
                 elif block.get("type") == "tool_result":
                     self.tool(block.get("tool_use_id"), None, status_of(block, "succeeded"), block)
                 elif t == "assistant" and block.get("type") in ("thinking", "redacted_thinking"):
                     self.add("thinking_summary", msg.get("id"), kind="reasoning", name="reasoning",
-                             status="finished", index=index, visible=block if block["type"] == "thinking" else None)
-                elif self.policy and t == "assistant" and block.get("type") == "text" and block.get("text"):
+                             status="finished", index=index, step_id=ident(mid), visible=block if block["type"] == "thinking" else None)
+                elif t == "assistant" and block.get("type") == "text" and block.get("text"):
                     self.add("text_summary", msg.get("id"), kind="output", name="output",
-                             status="finished", index=index, visible=block)
-            self.usage(msg.get("usage"), "model", msg.get("id"))
+                             status="finished", index=index, step_id=ident(mid), visible=block)
+            counts = self.usage(msg.get("usage"), "model", msg.get("id"))
+            if mid:
+                model = self.add("span", mid, kind="model", name="model_step", status="finished")
+                self.detail(model, model=msg)
+                if counts:
+                    model["token_usage"] = counts
         elif t == "tool_progress":
             self.tool(raw.get("tool_use_id"), raw.get("tool_name"), "running")
         elif t == "result":
             self.usage(raw.get("usage"))
-            self.add("end", status="succeeded" if raw.get("subtype") == "success" and not raw.get("is_error") else "failed")
+            success = raw.get("subtype") == "success" and not raw.get("is_error")
+            end = self.add("end", status="succeeded" if success else "failed")
+            if success:
+                self.detail(end, answer=raw.get("result"))
         elif t == "stream_event":
             event = obj(raw.get("event"))
             block = obj(event.get("content_block"))

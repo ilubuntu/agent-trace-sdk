@@ -1,63 +1,56 @@
-"""Opt-in excerpts. Apply conservative redaction before any display limit."""
+"""Length-bounded diagnostic excerpts. Text may contain sensitive data."""
 import json
 import re
 from pathlib import Path
 
-DEFAULTS = {"reasoning": 30, "command": 100, "error": 300, "output": 50}
-# Drop the rest of the record at a credential or body marker. Quoting and
-# multiline values make it unsafe to resume at the next whitespace.
-_SENSITIVE = re.compile(
-    r"""(?ix)(?:\b(?:authorization|cookie|bearer|password|passwd|pwd|secret|token|access[-_]?key|"""
-    r"""api[-_]?key|private[-_]?key|credential|sessionid|签名|密钥|密码)\b|"""
-    r"""\b[\w.-]{0,80}(?:token|secret|password|api[-_]?key|credential|access[-_]?key)[\w.-]{0,80}["']?\s*[:=]|"""
-    r"""\b[A-Z_][A-Z0-9_]*=|(?<!\S)-(?:H|u|p|d|b|F|x)|"""
-    r"""--(?:header|user|proxy|data|form|cookie|config)|-----BEGIN|"""
-    r"""(?:https?|ftp|ssh)://|[\w.+-]{1,128}@[\w.-]+|(?:sk-|gh[pousr]_|github_pat_|AKIA|eyJ)[\w.-]+|"""
-    r"""[a-z0-9_+/-]{28,}|<<|<think(?:ing)?\b|--(?:auth|key)\b|(?:密钥|令牌|密码|口令))""")
+DEFAULTS = {"reasoning": 500, "command": 4000, "error": 8000, "output": 4000,
+            "task": 4000, "result": 4000}
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def limits(values=None):
     result = {**DEFAULTS, **(values or {})}
-    if result.keys() != DEFAULTS.keys() or any(type(v) is not int or not 1 <= v <= 2000 for v in result.values()):
-        raise ValueError("content limits must be integers between 1 and 2000")
+    if result.keys() != DEFAULTS.keys() or any(type(v) is not int or not 1 <= v <= 16000 for v in result.values()):
+        raise ValueError("capture limits must be integers between 1 and 16000")
     return result
 
 
 def read_policy(directory):
+    path = Path(directory) / "capture.json"
     try:
-        path = Path(directory) / "capture.json"
-        if path.is_symlink() or path.stat().st_size > 2048:
-            return None
-        data = json.loads(path.read_text())
-        if isinstance(data, dict) and data.get("mode") == "content" and isinstance(data.get("limits"), dict):
-            return limits(data["limits"])
+        if not path.is_symlink() and path.stat().st_size <= 2048:
+            return limits(json.loads(path.read_text()))
     except (OSError, ValueError, TypeError, RecursionError):
         pass
-    return None
+    return limits()
 
 
-def save_policy(directory, mode, values):
+def save_policy(directory, values):
     from .install import _save
     from .storage import initialize
 
-    policy = {"mode": mode, "limits": limits(values)}
+    result = limits(values)
     initialize(directory)
-    _save(directory / "capture.json", json.dumps(policy))
-    return policy
+    _save(directory / "capture.json", json.dumps(result))
+    return result
 
 
-def excerpt(value, maximum):
+def excerpt(value, maximum, *, log=False):
     if not isinstance(value, str) or len(value) > 65536:
         return None
-    value = _CONTROL.sub(" ", value)
-    marker = _SENSITIVE.search(value)
-    if marker:
-        value = value[:marker.start()] + "[已脱敏]"
-    value = re.sub(r"/(?:Users|home)/[^/\s]+", "~", value)
-    value = " ".join(value.split())
+    if log:
+        value = "\n".join(_CONTROL.sub(" ", line) for line in value.splitlines())
+    else:
+        value = _CONTROL.sub(" ", value)
+    value = value.strip()
     if len(value) > maximum:
-        value = value[:maximum - 1] + "…"
+        # Compiler diagnostics often end with a causal error.
+        if log and maximum >= 64:
+            head = maximum // 3
+            value = value[:head] + "\n…\n" + value[-(maximum - head - 3):]
+        else:
+            value = value[:maximum - 1] + "…"
     return value or None
 
 
@@ -86,10 +79,11 @@ def tool_details(label, args, item, status, policy):
     if not error and status in {"failed", "rejected"}:
         error = item.get("stderr") or item.get("message")
         if not error:
-            output = item.get("aggregated_output") or item.get("output") or item.get("content")
+            output = (item.get("aggregated_output") or item.get("aggregatedOutput")
+                      or item.get("output") or item.get("content"))
             if isinstance(output, str) and len(output) <= 65536:
                 error = next((line for line in output.splitlines()
                               if re.search(r"(?i)error:|not found|no such file|permission denied", line)), None)
     fields = {"tool_name": excerpt(label, 64), "target": excerpt(target, policy["command"]),
-              "error": excerpt(error, policy["error"])}
+              "error": excerpt(error, policy["error"], log=True)}
     return {k: v for k, v in fields.items() if v}

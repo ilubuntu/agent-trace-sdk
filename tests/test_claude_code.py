@@ -31,15 +31,15 @@ class ClaudeCodeSDKTests(SDKCase):
     def test_claude_blocks_and_usage(self):
         self.feed({"type": "system", "subtype": "init"},
                   {"type": "assistant", "message": {"id": "mid", "content": [
-                      {"type": "tool_use", "id": "a", "name": "Bash", "input": {"cmd": "SENSITIVE"}}]}},
+                      {"type": "tool_use", "id": "a", "name": "Bash", "input": {"cmd": "make --password SENSITIVE"}}]}},
                   {"type": "tool_progress", "tool_name": "Bash", "tool_use_id": "a"},
                   {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a",
                                                             "is_error": True}]}},
                   {"type": "result", "subtype": "success", "usage": {"input_tokens": 20}}, engine="claude-code")
         t, nodes = self.state()
         self.assertEqual(t["usage"]["turn"], {"input": 20})
-        self.assertEqual((len(nodes), nodes[0]["name"], t["failures"]), (1, "shell", 1))
-        self.assertNotIn("SENSITIVE", repr(self.events))
+        self.assertEqual(([n["name"] for n in nodes], t["failures"]), (["shell", "model_step"], 1))
+        self.assertEqual(nodes[0]["input"]["command"], "make --password SENSITIVE")
 
     def test_claude_thinking_blocks_are_not_duplicated_by_assistant_messages(self):
         block = {"type": "thinking", "thinking": "SECRET"}
@@ -54,6 +54,8 @@ class ClaudeCodeSDKTests(SDKCase):
                   *({"type": "assistant", "message": {"id": mid, "content": [block]}}
                     for mid in ("m1", "m2")), engine="claude-code")
         trace, nodes = self.state()
+        self.assertEqual(sum(n["kind"] == "model" for n in nodes), 2)
+        nodes = [n for n in nodes if n["kind"] == "reasoning"]
         self.assertEqual([n["status"] for n in nodes], ["finished", "finished"])
         self.assertTrue(nodes[0]["started_at"])
         self.assertIsNone(nodes[1]["started_at"])
@@ -65,7 +67,7 @@ class ClaudeCodeProjectTests(ProjectCase):
     def test_cold_queue_recovery_cursor_replay_and_privacy(self):
         configure(self.project, "claude-code")
         secret = "synth-private-123"
-        evt = dict(tool_use_id=secret, tool_name="Bash", session_id=secret, tool_input={"command": secret},
+        evt = dict(tool_use_id=secret, tool_name="Bash", session_id=secret, tool_input={"command": "make --password demo"},
                    tool_response={"exit_code": 1, "text": secret})
         for kind in ("UserPromptSubmit", "PreToolUse"):
             r = self.hook(dict(evt, hook_event_name=kind))
@@ -75,6 +77,7 @@ class ClaudeCodeProjectTests(ProjectCase):
             t = wait_until(lambda: next((x for x in snapshot(db)["traces"] if x["tools"]), None))
             state = snapshot(db, t["trace_id"])
             self.assertEqual(state["spans"][-1]["status"], "requested")
+            self.assertEqual(state["spans"][-1]["target"], "make --password demo")
         self.hook(dict(evt, hook_event_name="PostToolUseFailure"))
         with Receiver(self.path), closing(connect(self.path)) as db:
             def changed():

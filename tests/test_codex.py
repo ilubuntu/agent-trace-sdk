@@ -71,7 +71,7 @@ class CodexSDKTests(SDKCase):
         self.assertEqual(nodes[-1]["name"], "permission")
         self.assertEqual([n["status"] for n in nodes[2:4]], ["requested", "requested"])
 
-    def test_codex_completed_items_use_only_allowlisted_metadata(self):
+    def test_codex_completed_items_retain_arguments_and_result(self):
         for index, (label, expected) in enumerate([("FileChange", "edit"), ("McpToolCall", "mcp"),
                                                    ("CommandExecution", "shell"), ("WebSearch", "search")]):
             self.feed(dict(type="event_msg", payload=dict(
@@ -81,15 +81,17 @@ class CodexSDKTests(SDKCase):
                           command=["/bin/zsh", "-lc", "git status -- SECRET"], result="SECRET"))))
             self.assertEqual(self.state()[1][-1]["name"], expected)
         self.assertEqual(self.state()[1][2]["commands"], {"git status": "查看工作区状态"})
-        self.assertNotIn("SECRET", repr((self.events, self.changes, self.state())))
+        self.assertIn("git status -- SECRET", self.state()[1][2]["target"])
+        self.assertEqual(self.state()[1][2]["output"]["result"], "SECRET")
 
-    def test_codex_hook_string_curl_response_retains_only_signals(self):
+    def test_codex_hook_string_curl_response_retains_url_and_output(self):
         self.feed(dict(hook_event_name="PostToolUse", tool_use_id="a", tool_name="Bash",
                        tool_input={"command": "curl https://example.com/SECRET"},
                        tool_response="curl: (28) timeout SECRET"))
         trace, nodes = self.state()
         self.assertEqual((trace["failures"], nodes[0]["curl_requests"][0]["status"]), (1, "timeout"))
-        self.assertNotIn("SECRET", repr((self.events, nodes)))
+        self.assertEqual(nodes[0]["input"]["command"], "curl https://example.com/SECRET")
+        self.assertEqual(nodes[0]["output"]["result"], "curl: (28) timeout SECRET")
 
     def test_codex_session_end_closes_only_the_active_turn_and_marks_unfinished_tools(self):
         close = dict(hook_event_name="SessionEnd", session_id="a", timestamp=1700000004000)
@@ -174,7 +176,7 @@ class CodexProjectTests(ProjectCase):
                 self.assertEqual(traces[0]["end_reason"], "session_end")
                 self.assertEqual(traces[0]["status"], "finished")
 
-    def test_codex_active_transcript_merges_only_this_turn_without_content(self):
+    def test_codex_active_transcript_merges_only_this_turn_with_content(self):
         configure(self.project, "codex")
         home = self.project / "home"
         path = home / "sessions/2026/12/17/rollout-test-sid.jsonl"
@@ -212,14 +214,11 @@ class CodexProjectTests(ProjectCase):
             self.assertEqual(shell["started_at"], "2023-11-14T22:13:21.000Z")
             self.assertEqual(shell["ended_at"], "2023-11-14T22:13:21.750Z")
             self.assertEqual(shell["commands"], {"wc": "统计内容"})
-            # Simulate an older live viewer which did not project timing_source.
-            with db:
-                db.execute("UPDATE spans SET data=json_remove(data,'$.timing_source')")
+            self.assertEqual(shell["input"]["command"], "wc -l SECRET")
         with Receiver(self.path), closing(connect(self.path)) as db:
             replay = snapshot(db, tr["trace_id"])
             self.assertEqual(sum(x.get("timing_source") == "codex_item" for x in replay["spans"]), 3)
         for file in self.path.glob("*.db*"):
-            self.assertNotIn(b"SECRET", file.read_bytes())
             self.assertNotIn(str(path).encode(), file.read_bytes())
 
     def test_codex_unavailable_transcript_keeps_ordinary_hooks(self):

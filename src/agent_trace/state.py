@@ -5,6 +5,9 @@ from datetime import datetime, timezone
 
 from .engines import ENGINES
 from .facts import TERMINAL, digest
+from .summaries import step_key, update_summaries
+
+SCHEMA_VERSION = "2.0"
 
 
 def iso(ms):
@@ -28,7 +31,7 @@ class Event:
     observed_at: str
     source: dict
     attributes: dict
-    schema_version: str = "1.0"
+    schema_version: str = SCHEMA_VERSION
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,6 +56,7 @@ class Reducer:
         self.project = project
         self.traces = {}
         self.nodes = {}
+        self.summary_groups = {}
         self.active = {}
         self.streams = {}
         self.children = {}
@@ -73,6 +77,7 @@ class Reducer:
         for tid in tids:
             self.traces.pop(tid, None)
             self.nodes.pop(tid, None)
+            self.summary_groups.pop(tid, None)
         for tracker in self.block_trackers.values():
             tracker.forget(tids)
         for cache in (self.usage_seq, self.models, self.model_steps):
@@ -210,13 +215,18 @@ class Reducer:
                           "end": "trace.ended", "usage": "usage.reported"}[op]
         attrs = {k: f[k] for k in ("status", "code", "counts", "mode", "scope", "attempt", "reason",
                                    "commands", "curl_requests", "reasoning_tokens", "step_id", "token_usage",
-                                   "tool_name", "target", "public_summary", "error")
+                                   "tool_name", "target", "public_summary", "error", "input", "output",
+                                   "error_type", "changes", "model_info", "retry_reason", "task",
+                                   "environment", "final_answer")
                  if f.get(k) is not None}
         if adapter and adapter.link_model_steps and op == "span":
             if kind == "model" and status == "running":
                 self.model_steps[tid, parent] = span
-            elif kind == "tool" and status == "requested" and (tid, parent) in self.model_steps:
-                attrs["step_id"] = self.model_steps[tid, parent]
+            elif kind in ("tool", "reasoning", "output") and (tid, parent) in self.model_steps:
+                existing = self.nodes.get(tid, {}).get(span, {})
+                if "step_id" not in existing and not f.get("step_id") and (status in ("requested", "running")
+                        or (kind != "tool" and status == "finished")):
+                    attrs["step_id"] = self.model_steps[tid, parent]
         if f["retry"]:
             attrs["retry_of"] = node_id(tid, kind, f["retry"])
         elif f["attempt"] is not None and f["attempt"] > 1:
@@ -242,6 +252,10 @@ class Reducer:
         trace = self.traces[tid]
         trace["updated_at"] = ev.observed_at
         trace["version"] += 1
+        if parent == root and session not in self.children:
+            for key in ("task", "environment", "final_answer"):
+                if key in attrs:
+                    trace[key] = attrs[key]
 
         def gap(reason):
             if reason not in trace["gaps"]:
@@ -301,13 +315,30 @@ class Reducer:
                 if kind == "tool":
                     trace["tools"] += 1
             node = nodes[span]
+            previous_step = step_key(node) if node["version"] else None
+            if "reasoning_limit" in f:
+                node["reasoning_limit"] = f["reasoning_limit"]
             before = node["status"]
             node["version"] += 1
             if node["name"] == "tool":
                 node["name"] = name
-            for key in ("reasoning_tokens", "step_id", "token_usage", "attempt", "tool_name", "target", "public_summary", "error"):
+            for key in ("input", "output", "model_info", "token_usage"):
+                if key in attrs:
+                    previous = node.get(key, {})
+                    node[key] = {**previous, **attrs[key]}
+                    if key == "output" and previous.get("truncated"):
+                        node[key]["truncated"] = True
+            for key in ("reasoning_tokens", "step_id", "attempt", "tool_name", "target", "public_summary",
+                        "error", "changes", "error_type", "retry_reason"):
                 if key in attrs:
                     node[key] = attrs[key]
+            if key_id := node.get("step_id"):
+                if adapter and adapter.link_model_steps:
+                    node["model_span_id"] = key_id
+                    node["link_source"] = "request_sequence"
+                else:
+                    node["model_span_id"] = node_id(tid, "model", key_id)
+                    node["link_source"] = "message_id"
             if f.get("commands") and not node.get("commands"):
                 node["commands"] = f["commands"]
             if f.get("curl_requests"):
@@ -344,6 +375,11 @@ class Reducer:
                     trace["failures"] += 1
             if f.get("code") is not None:
                 node["exit_code"] = f["code"]
+            groups = self.summary_groups.setdefault(tid, {})
+            for reason in update_summaries(groups, node, previous_step):
+                if reason is not node:
+                    reason["version"] += 1
+                    changes.append(Change("span.upsert", reason.copy()))
             changes.append(Change("span.upsert", node.copy()))
         changes.insert(0, Change("trace.upsert", deepcopy(trace)))
         return ev, changes

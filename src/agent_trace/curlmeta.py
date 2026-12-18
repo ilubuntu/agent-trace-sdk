@@ -1,17 +1,8 @@
-"""Bounded curl metadata. The original command and response never enter the queue."""
-import hashlib
+"""Extract per-request host names and timing signals from curl commands."""
 import re
 from urllib.parse import urlsplit
 
 
-# Keep only known public service names in clear text. Never retain credentials,
-# private hostnames, path segments, proxy URLs, queries, or individual IPs.
-PUBLIC_HOSTS = (
-    "github.com", "api.github.com", "raw.githubusercontent.com", "gitlab.com",
-    "pypi.org", "registry.npmjs.org", "docs.python.org", "example.com",
-    "openai.com", "api.openai.com", "developers.openai.com", "learn.chatgpt.com",
-    "api.anthropic.com", "code.claude.com", "opencode.ai", "models.dev",
-)
 SIGNAL = (r"(?:^|\s)(?:curl: \(([1-9][0-9]{0,2})\)|"
           r"(?:http|http_code|status|response_code)[=:]\s*([0-5][0-9]{2})|"
           r"(?:exit|curl_exit|exit_code)[=:]\s*([0-9]{1,3}))(?=\s|$)")
@@ -24,7 +15,7 @@ def target(url):
         return None
     if not host or "$" in host:
         return None
-    return host if host in PUBLIC_HOSTS else "#" + hashlib.sha256(host.encode()).hexdigest()[:8]
+    return host
 
 
 def curl_call(words):
@@ -66,7 +57,7 @@ def summarize(calls, observations, *, last_exit=False, single=False, shell_code=
         route = call.get("route")
         row = {"route": route if route in ("direct", "proxy") else "default"}
         host = call.get("target")
-        if isinstance(host, str) and (host in PUBLIC_HOSTS or re.fullmatch("#[0-9a-f]{8}", host)):
+        if isinstance(host, str) and re.fullmatch(r"[\w.:-]{1,253}", host):
             row["target"] = host
         timeout = call.get("timeout_s")
         if type(timeout) in (int, float) and 0 < timeout < 100000:

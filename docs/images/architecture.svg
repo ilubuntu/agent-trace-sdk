@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="434" viewBox="0 0 1080 434" role="img" aria-labelledby="title desc">
+  <title id="title">Agent Trace SDK 的两条事件处理路径</title>
+  <desc id="desc">CLI 从项目插件与 Hook 接收事件，使用 SQLite 队列并把轨迹写入本机数据库。Python 使用进程内队列和回调。两种方式共用事件解析和状态更新代码，都可导出 Trace 2.0。网页诊断经预览确认后发送给独立模型。</desc>
+  <defs>
+    <style>
+      text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:16px;fill:#425e69;text-anchor:middle}
+      .heading{font-size:18px;font-weight:600;fill:#173842}
+      .stage{font-weight:600;fill:#506975}
+      .code{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:15px}
+      .teal{fill:#006c60}.blue{fill:#295daf}
+      .light{fill:#f2fffc}.muted{fill:#b6dbd6}
+      .box{fill:#fff;stroke:#ccdce0;stroke-width:1.5}
+      .line{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+    <g id="arrow" class="line"><path d="M0 0h23m-7-6 7 6-7 6"/></g>
+    <g id="queue" fill="none" stroke-width="2">
+      <rect x="-23" y="-9" height="18" width="11" rx="2"/>
+      <rect x="-5" y="-9" height="18" width="11" rx="2"/>
+      <rect x="13" y="-9" height="18" width="11" rx="2"/>
+    </g>
+  </defs>
+  <rect x="1" y="1" width="1078" height="432" rx="18" fill="#f7fafb" stroke="#dce7ea"/>
+  <g class="stage">
+    <text x="122" y="39" class="stage">接入事件</text>
+    <text x="336" y="39" class="stage">统一解析</text>
+    <text x="528" y="39" class="stage">事件队列</text>
+    <text x="727" y="39" class="stage">更新轨迹</text>
+    <text x="954" y="39" class="stage">查看与导出</text>
+  </g>
+
+  <!-- Each dark column is the same code executed independently on each path. -->
+  <rect x="254" y="60" width="164" height="268" rx="12" fill="#133943"/>
+  <rect x="638" y="60" width="178" height="268" rx="12" fill="#133943"/>
+  <g class="line" stroke="#69e2c3">
+    <path d="M312 102h8q6 0 8 8t8 8h24m-48 0h24m-24 16h8q6 0 8-8t8-8m17-7 7 7-7 7"/>
+    <path d="M707 107v21q0 6 6 6h14m-20-18h20"/>
+    <circle cx="707" cy="102" r="5"/><circle cx="733" cy="116" r="5"/><circle cx="733" cy="134" r="5"/>
+  </g>
+  <text x="336" y="172" class="heading light">引擎适配器</text>
+  <text x="336" y="198" class="code muted">native.decode</text>
+  <path d="M276 218h120m264 0h134" stroke="#3a5d64"/>
+  <text x="336" y="251" class="light">提取事件字段</text>
+  <text x="336" y="280" class="light">统一工具与状态</text>
+  <text x="727" y="172" class="heading light">按 ID 关联事件</text>
+  <text x="727" y="198" class="code muted">Reducer.apply</text>
+  <text x="727" y="251" class="light">会话 → 交互 → 步骤</text>
+  <text x="727" y="280" class="light">合并起止时间和结果</text>
+
+  <!-- CLI -->
+  <g stroke="#078676">
+    <use href="#arrow" x="225" y="120"/><use href="#arrow" x="423" y="120"/>
+    <use href="#arrow" x="609" y="120"/><use href="#arrow" x="821" y="120"/>
+  </g>
+  <rect x="24" y="60" width="196" height="120" rx="12" fill="#e1f6f1" stroke="#a6dacf"/>
+  <text x="122" y="92" class="heading teal">CLI · 项目接入</text>
+  <text x="122" y="126">OpenCode 插件</text>
+  <text x="122" y="153">Codex / Claude Hooks</text>
+  <rect x="452" y="60" width="152" height="120" rx="12" class="box"/>
+  <use href="#queue" x="528" y="90" stroke="#078676"/>
+  <text x="528" y="127" class="heading">SQLite 队列</text>
+  <text x="528" y="153" class="code teal">queue.db</text>
+  <rect x="850" y="60" width="208" height="120" rx="12" class="box"/>
+  <text x="954" y="92" class="heading teal">本机数据库</text>
+  <text x="954" y="118" class="code">state.db</text>
+  <text x="954" y="153">网页实时更新 · 终端</text>
+
+  <!-- Embedded SDK -->
+  <g stroke="#4476c8">
+    <use href="#arrow" x="225" y="268"/><use href="#arrow" x="423" y="268"/>
+    <use href="#arrow" x="609" y="268"/><use href="#arrow" x="821" y="268"/>
+  </g>
+  <rect x="24" y="208" width="196" height="120" rx="12" fill="#e9f1ff" stroke="#c2d5f7"/>
+  <text x="122" y="240" class="heading blue">Python · 代码接入</text>
+  <text x="122" y="274">应用已有事件流</text>
+  <text x="122" y="301" class="code">ingest / attach</text>
+  <rect x="452" y="208" width="152" height="120" rx="12" class="box"/>
+  <use href="#queue" x="528" y="238" stroke="#4476c8"/>
+  <text x="528" y="275" class="heading">内存队列</text>
+  <text x="528" y="301" class="blue">后台线程处理</text>
+  <rect x="850" y="208" width="208" height="120" rx="12" class="box"/>
+  <text x="954" y="240" class="heading blue">应用内存</text>
+  <text x="954" y="266" class="code">on_change</text>
+  <text x="954" y="301">回调通知 · 读取快照</text>
+
+  <path d="M24 352h1034" stroke="#d5e2e6"/>
+  <rect x="24" y="371" width="295" height="42" rx="8" fill="#e5eef1"/>
+  <text x="171" y="398" class="heading">两种接入均可导出 Trace 2.0</text>
+  <text x="432" y="398" class="heading teal">可选网页诊断</text>
+  <text x="597" y="398">预览轨迹</text>
+  <text x="777" y="398">确认发送</text>
+  <text x="968" y="398">独立模型分析</text>
+  <g stroke="#078676">
+    <use href="#arrow" x="504" y="392"/><use href="#arrow" x="675" y="392"/><use href="#arrow" x="855" y="392"/>
+  </g>
+</svg>

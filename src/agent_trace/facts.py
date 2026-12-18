@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 
+from .content import DEFAULTS, excerpt, public_text, tool_details
 from .commands import _command_parts, command_summary, curl_requests
 
 TOOLS = {
@@ -62,9 +63,9 @@ def tool_name(value):
 
 
 class FactBuilder:
-    """Build only metadata that may cross the queue, one input record at a time."""
+    """Build allowlisted fields that may cross the queue, one input record at a time."""
 
-    policy = None
+    policy = DEFAULTS
 
     def __init__(self, engine: str, raw: dict, stream: str, channel: str):
         self.engine = engine
@@ -86,8 +87,9 @@ class FactBuilder:
         self.out = []
 
     def add(self, op, native=None, *, kind="agent", name="agent", status=None, at=None, visible=None, **extra):
-        if self.policy and visible and kind in ("reasoning", "output"):
-            from .content import excerpt, public_text
+        if kind == "reasoning":
+            extra["reasoning_limit"] = self.policy["reasoning"]
+        if visible and kind in ("reasoning", "output"):
             if kind == "reasoning":
                 text = public_text(visible.get("summary"), "summary_text")
             else:
@@ -127,10 +129,11 @@ class FactBuilder:
                         state = "failed"
                     elif state == "succeeded" and any(r["status"] == "unknown" for r in requests):
                         state = "finished"
-        details = {}
-        if self.policy:
-            from .content import tool_details
-            details = tool_details(label, args, item, state, self.policy)
+        from .diagnostic import tool_evidence
+        if inputs is None and not item.get("input") and obj(item.get("arguments")):
+            args = item["arguments"]
+        details = tool_details(label, args, item, state, self.policy)
+        details.update(tool_evidence(item, args, state, code, self.policy, details.get("error")))
         return self.add("span", cid, kind="tool", name=name, status=state, code=code, at=at,
                         commands=summary or None, curl_requests=requests, step_id=ident(step_id), **details)
 
@@ -146,6 +149,11 @@ class FactBuilder:
             n = number(*(data.get(v) for v in variants))
             if n is not None and n >= 0:
                 counts[key] = n
+        cache = obj(data.get("cache"))
+        for key, n in (("cached", number(cache.get("read"))),
+                       ("cache_write", number(cache.get("write"), data.get("cache_creation_input_tokens")))):
+            if n is not None and n >= 0:
+                counts.setdefault(key, n)
         if "reasoning" not in counts:
             n = number(obj(data.get("output_tokens_details")).get("reasoning_tokens"))
             if n is not None and n >= 0:

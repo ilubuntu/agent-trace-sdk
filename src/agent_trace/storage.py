@@ -9,9 +9,9 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .engines import ENGINES
 from .facts import FactBuilder, digest
 from .state import Reducer
+from .summaries import index_span, refresh_step
 
 
 def storage_path(project: Path) -> Path:
@@ -54,6 +54,17 @@ def cursor(db):
     return db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
 
 
+def load_spans(db, tid):
+    rows = db.execute("SELECT data FROM spans WHERE tid=? ORDER BY rowid", (tid,))
+    spans = [json.loads(r[0]) for r in rows]
+    groups = {}
+    for node in spans:
+        index_span(groups, node)
+    for group in groups.values():
+        refresh_step(group.values())
+    return spans
+
+
 def snapshot(db, tid=None, limit=100, before=None):
     db.execute("BEGIN")
     try:
@@ -62,7 +73,7 @@ def snapshot(db, tid=None, limit=100, before=None):
             item = db.execute("SELECT data FROM traces WHERE tid=?", (tid,)).fetchone()
             if not item:
                 return None
-            spans = [json.loads(r[0]) for r in db.execute("SELECT data FROM spans WHERE tid=?", (tid,))]
+            spans = load_spans(db, tid)
             return dict(trace=json.loads(item[0]), spans=spans, cursor=latest)
         page = db.execute("SELECT cursor,data FROM traces WHERE cursor<? ORDER BY cursor DESC LIMIT ?",
                           (before if before is not None else latest + 1, limit)).fetchall()
@@ -121,9 +132,9 @@ def delete_records(db, collection, key, expected):
                                      session=fact["session"], removed=tid))
             db.execute("UPDATE facts SET data=? WHERE id=?", (json.dumps(keep), ordinal))
         if indexed != set(expected):
-            # Another, older SDK process may still own the receiver lock.
+            # Reject partial erasure if any selected trace is missing from the journal.
             db.rollback()
-            return 409, {"error": "legacy_writer"}
+            return 409, {"error": "missing_journal"}
         for table in ("spans", "changes", "traces"):
             db.execute(f"DELETE FROM {table} WHERE tid IN (SELECT tid FROM removing)")
         db.execute("INSERT INTO deleted SELECT tid,? FROM removing", (int(time.time()),))
@@ -223,14 +234,9 @@ class Receiver:
                     if expired:
                         for table in ("changes", "traces", "spans"):
                             db.execute("DELETE FROM " + table)
-                    # Also backfill per-fact ownership for pre-deletion databases.
+                    # Replay retained events to restore routing and in-flight spans.
                     for ordinal, data in db.execute("SELECT id,data FROM facts ORDER BY id"):
                         materialize(db, state, ordinal, json.loads(data), publish=bool(expired))
-                    if not expired:
-                        for tid, trace in state.traces.items():
-                            adapter = ENGINES.get(trace["engine"])
-                            if adapter and adapter.refresh_snapshots:
-                                adapter.refresh_snapshots(db, tid, trace, state.nodes[tid])
                 # Drain records already on disk before a one-shot tail takes its snapshot.
                 watermark = inbox.execute("SELECT max(id) FROM inbox").fetchone()[0]
                 while watermark and inbox.execute("SELECT 1 FROM inbox WHERE id<=? LIMIT 1",

@@ -9,7 +9,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .analysis import Analysis, AnalysisError
-from .content import read_policy
 from .export import read_export
 from .storage import connect, delete_records, snapshot, updates
 
@@ -131,8 +130,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/":
             html = self.server.html.replace("__NONCE__", self.nonce).replace("__PROJECT__", self.server.path.name)
-            mode = "已启用内容摘要" if read_policy(self.server.path) else "仅采集元数据"
-            return self._reply(200, html.replace("__CAPTURE__", mode), html=True)
+            return self._reply(200, html, html=True)
         try:
             _, version, collection, key, *rest = url.path.split("/")
             if version != "v1" or not key:

@@ -74,7 +74,7 @@ class OpenCodeProjectTests(ProjectCase):
             self.assertNotIn("SECRET", str(db.execute("select * from facts").fetchall()))
 
     @unittest.skipUnless(shutil.which("node"), "node needed to execute generated plugin")
-    def test_opencode_wait_matches_assistant_and_text_omits_content(self):
+    def test_opencode_wait_matches_assistant_and_keeps_content(self):
         configure(self.project, "opencode")
         script = """
         import {AgentTrace} from './.opencode/plugins/agent-trace.js'
@@ -83,7 +83,7 @@ class OpenCodeProjectTests(ProjectCase):
         const event = (type, properties)=>plugin.event({event:{type,properties}})
         const message = {sessionID,id:'user',role:'user'}
         const info = {sessionID,id:'SECRET_mid',role:'assistant',agent:'build',parentID:message.id}
-        const part = {sessionID,messageID:info.id,type:'text',id:'body',text:'SECRET_content'}
+        const part = {sessionID,messageID:info.id,type:'text',id:'body',text:'Done API_KEY=SECRET_content'}
         const headers = {authorization:'SECRET_key'}
         const before = agent=>plugin['chat.headers']({sessionID,agent,message},{headers})
         let now=1700000000000
@@ -117,8 +117,11 @@ class OpenCodeProjectTests(ProjectCase):
             self.assertEqual(nodes[1]["started_at"], "2023-11-14T22:13:20.100Z")
             self.assertEqual(nodes[1]["ended_at"], "2023-11-14T22:13:20.350Z")
             self.assertEqual(nodes[3]["ended_at"], "2023-11-14T22:13:21.250Z")
+            self.assertEqual("Done API_KEY=SECRET_content", nodes[3]["public_summary"])
             self.assertTrue(nodes[4]["step_id"])
-            self.assertNotIn("SECRET", str(db.execute("select data from facts").fetchall()))
+            facts = str(db.execute("select data from facts").fetchall())
+            self.assertNotIn("SECRET_mid", facts)
+            self.assertNotIn("SECRET_key", facts)
 
     @unittest.skipUnless(shutil.which("node"), "node needed to execute generated plugin")
     def test_real_plugin_module_with_simulated_events(self):
@@ -146,7 +149,7 @@ class OpenCodeProjectTests(ProjectCase):
             self.assertEqual(spans[-1]["status"], "succeeded")
             self.assertIsNotNone(spans[-1]["started_at"])
             self.assertEqual(list(spans[-1]["commands"]), ["cat", "diff", "ls", "git rev-parse"])
-            self.assertNotIn("SECRET", repr(db.execute("select data from facts").fetchall()))
+            self.assertIn("cat SECRET", repr(db.execute("select data from facts").fetchall()))
         configure(self.project, "opencode", uninstall=True)
         self.assertFalse(js.exists())
 
@@ -177,7 +180,7 @@ class OpenCodeProjectTests(ProjectCase):
                        timeout=4, check=True, capture_output=True)
         with closing(connect(self.path, "queue.db")) as inbox:
             wait_until(lambda: inbox.execute("SELECT count(*) FROM inbox").fetchone()[0] == 12)
-            self.assertNotIn("SECRET", repr(inbox.execute("SELECT data FROM inbox").fetchall()))
+            self.assertIn("SECRET.internal/info", repr(inbox.execute("SELECT data FROM inbox").fetchall()))
         for _ in range(2):
             with Receiver(self.path), closing(connect(self.path)) as db:
                 trace, = snapshot(db)["traces"]
@@ -192,7 +195,7 @@ class OpenCodeProjectTests(ProjectCase):
                 self.assertEqual(calls[0]["exit_code"], 28)
                 self.assertEqual(calls[0]["target"], "example.com")
                 self.assertEqual(calls[0]["timeout_s"], 20)
-                self.assertRegex(calls[3]["target"], "^#[0-9a-f]{8}$")
+                self.assertEqual(calls[3]["target"], "secret.internal")
                 self.assertNotIn("SECRET", repr(calls))
 
     def test_deleted_opencode_turn_is_not_reassigned_to_its_predecessor(self):

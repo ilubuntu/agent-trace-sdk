@@ -1,0 +1,157 @@
+{
+  "schema_version": "2.0",
+  "scope": "trace",
+  "engine": "codex",
+  "session_id": "s_9e1bf3af345bae88581fb038",
+  "turns": [
+    {
+      "trace_id": "tr_938ec5d24aaf89725a22e950",
+      "status": "failed",
+      "started_at": "2026-12-18T02:00:05.000Z",
+      "ended_at": "2026-12-18T02:00:10.330Z",
+      "usage": {
+        "model.66a303296f032d50c6ee49ec": {
+          "input": 1840,
+          "output": 263,
+          "reasoning": 0
+        }
+      },
+      "tools": 1,
+      "failures": 1,
+      "retries": 0,
+      "gaps": [],
+      "duration_ms": 5330,
+      "spans": [
+        {
+          "span_id": "sp_8d14b51e52f7672c26fbfb3d",
+          "parent_span_id": null,
+          "kind": "agent",
+          "name": "agent",
+          "status": "failed",
+          "started_at": "2026-12-18T02:00:05.000Z",
+          "ended_at": "2026-12-18T02:00:10.330Z",
+          "duration_ms": 5330
+        },
+        {
+          "span_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "parent_span_id": "sp_8d14b51e52f7672c26fbfb3d",
+          "kind": "model",
+          "name": "model",
+          "status": "succeeded",
+          "requested_at": null,
+          "started_at": "2026-12-18T02:00:05.050Z",
+          "ended_at": "2026-12-18T02:00:07.150Z",
+          "exit_code": null,
+          "retry_of": null,
+          "token_usage": {
+            "input": 1840,
+            "output": 263,
+            "reasoning": 0
+          },
+          "reasoning_tokens": 0,
+          "model_info": {
+            "model": "demo-model",
+            "temperature": 0.2
+          },
+          "duration_ms": 2100
+        },
+        {
+          "span_id": "sp_7fda6f2cf5a2769b717e2200",
+          "parent_span_id": "sp_8d14b51e52f7672c26fbfb3d",
+          "kind": "reasoning",
+          "name": "reasoning",
+          "status": "finished",
+          "requested_at": null,
+          "started_at": "2026-12-18T02:00:05.350Z",
+          "ended_at": "2026-12-18T02:00:06.770Z",
+          "exit_code": null,
+          "retry_of": null,
+          "step_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "public_summary": "检查构建脚本和 TypeScript 依赖",
+          "summary_source": "provider",
+          "duration_ms": 1420,
+          "model_span_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "link_source": "request_sequence"
+        },
+        {
+          "span_id": "sp_b2cb77f79d3610263f413139",
+          "parent_span_id": "sp_8d14b51e52f7672c26fbfb3d",
+          "kind": "tool",
+          "name": "shell",
+          "status": "failed",
+          "requested_at": null,
+          "started_at": "2026-12-18T02:00:07.180Z",
+          "ended_at": "2026-12-18T02:00:09.610Z",
+          "exit_code": 127,
+          "retry_of": null,
+          "step_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "commands": {
+            "npm run build": "构建项目"
+          },
+          "tool_name": "command_execution",
+          "target": "npm run build",
+          "error": "sh: tsc: command not found",
+          "input": {
+            "command": "npm run build"
+          },
+          "output": {
+            "stderr": "sh: tsc: command not found",
+            "truncated": false
+          },
+          "error_type": "command_not_found",
+          "duration_ms": 2430,
+          "model_span_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "link_source": "request_sequence"
+        },
+        {
+          "span_id": "sp_f8742fc4f8c8c3b80461f6a3",
+          "parent_span_id": "sp_8d14b51e52f7672c26fbfb3d",
+          "kind": "output",
+          "name": "output",
+          "status": "finished",
+          "requested_at": null,
+          "started_at": "2026-12-18T02:00:09.860Z",
+          "ended_at": "2026-12-18T02:00:10.280Z",
+          "exit_code": null,
+          "retry_of": null,
+          "step_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "public_summary": "构建失败。请检查本地的 TypeScript 依赖。",
+          "duration_ms": 420,
+          "model_span_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "link_source": "request_sequence"
+        }
+      ],
+      "task": "运行构建，检查 TypeScript 依赖是否正常。",
+      "final_answer": "构建失败。请检查本地的 TypeScript 依赖。",
+      "environment": {
+        "platform": "demo",
+        "architecture": "test"
+      },
+      "model_steps": [
+        {
+          "model_span_id": "sp_842a3f0e06ee68b0a5a8f0de",
+          "tool_span_ids": [
+            "sp_b2cb77f79d3610263f413139"
+          ],
+          "reasoning_span_ids": [
+            "sp_7fda6f2cf5a2769b717e2200"
+          ],
+          "output_span_ids": [
+            "sp_f8742fc4f8c8c3b80461f6a3"
+          ],
+          "input_context": {
+            "task_available": true,
+            "previous_tool_span_ids": []
+          }
+        }
+      ],
+      "file_changes": [],
+      "coverage": {
+        "models": 1,
+        "models_with_usage": 1,
+        "linked_tools": 1,
+        "tools_with_output": 1
+      }
+    }
+  ]
+}
